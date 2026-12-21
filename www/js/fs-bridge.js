@@ -151,6 +151,42 @@
     return await p.requestStoragePermission();
   }
 
+  async function consumePendingIncomingFile() {
+    const p = nativePlugin('LocalMdFile');
+    if (!p) return { hasPending: false };
+    return await p.consumePendingIncomingFile();
+  }
+
+  async function importMdPackFromCache(cachePath, mode = 'overwrite') {
+    const p = nativePlugin('MigrationPack');
+    if (!p) return { ok: false };
+    const res = await p.importPackFromCachePath({ cachePath, mode });
+    if (res && res.ok) {
+      await hydrateNative();
+    }
+    return res;
+  }
+
+  function importSingleExternalMd(name, content, targetFolderPath = '') {
+    ensureFolderChain(targetFolderPath);
+    const title = (name || '外部导入笔记').replace(/\.(md|txt|markdown)$/i, '').trim() || makeUntitledName();
+    const uniqueName = resolveUniqueFileName(targetFolderPath || '', 'normal', title, null);
+    const created = {
+      id: 'n_in_' + Date.now() + '_' + Math.random().toString(36).slice(2, 6),
+      folderPath: targetFolderPath || '',
+      title,
+      filename: uniqueName,
+      content: content || '',
+      createdAt: Date.now(),
+      updatedAt: Date.now(),
+      zone: 'normal'
+    };
+    state.notes.push(created);
+    syncWriteNoteToDisk(created, null);
+    persist();
+    return created;
+  }
+
   function pad2(n) {
     return String(n).padStart(2, '0');
   }
@@ -1116,10 +1152,13 @@
     importMockExternalFiles,
     importExternalFilesAsync,
     importRawMdFileObjects,
+    importSingleExternalMd,
+    consumePendingIncomingFile,
     exportMdPack,
     exportMdPackNative,
     importMdPack,
     importMdPackNative,
+    importMdPackFromCache,
     hasNative,
     nativePlugin
   };

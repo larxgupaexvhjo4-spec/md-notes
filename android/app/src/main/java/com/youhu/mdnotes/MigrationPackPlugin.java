@@ -87,6 +87,48 @@ public class MigrationPackPlugin extends Plugin {
         startActivityForResult(call, intent, "onPackPicked");
     }
 
+    @PluginMethod
+    public void importPackFromCachePath(PluginCall call) {
+        final String cachePath = call.getString("cachePath", "");
+        final String mode = call.getString("mode", "overwrite");
+        if (cachePath == null || cachePath.trim().isEmpty()) {
+            call.reject("迁移包路径为空");
+            return;
+        }
+        executor.execute(() -> {
+            File cacheFile = new File(cachePath);
+            try {
+                Context ctx = getContext();
+                String cacheRootCanon = ctx.getCacheDir().getCanonicalPath();
+                String fileCanon = cacheFile.getCanonicalPath();
+                if (!fileCanon.startsWith(cacheRootCanon + File.separator)) {
+                    call.reject("非法缓存路径");
+                    return;
+                }
+                if (!cacheFile.exists() || !cacheFile.isFile()) {
+                    call.reject("临时迁移包已过期，请重新从微信打开");
+                    return;
+                }
+                int restored;
+                try (InputStream is = new FileInputStream(cacheFile)) {
+                    restored = extractZipStream(is, mode);
+                }
+                JSObject ret = new JSObject();
+                ret.put("ok", true);
+                ret.put("mode", mode);
+                ret.put("fileCount", restored);
+                call.resolve(ret);
+            } catch (Exception ex) {
+                call.reject("导入恢复失败: " + ex.getMessage());
+            } finally {
+                if (cacheFile.exists()) {
+                    //noinspection ResultOfMethodCallIgnored
+                    cacheFile.delete();
+                }
+            }
+        });
+    }
+
     @ActivityCallback
     private void onPackPicked(PluginCall call, ActivityResult result) {
         if (call == null) return;
@@ -103,57 +145,10 @@ public class MigrationPackPlugin extends Plugin {
         executor.execute(() -> {
             try {
                 Context ctx = getContext();
-                File root = LocalMdFilePlugin.getNotesRootDir(ctx);
-                String rootCanon = root.getCanonicalPath();
-
-                if ("overwrite".equals(mode)) {
-                    clearDirectoryChildren(root);
-                }
-
-                int restored = 0;
+                int restored;
                 try (InputStream is = ctx.getContentResolver().openInputStream(uri)) {
                     if (is == null) throw new IOException("无法读取所选迁移包");
-                    try (ZipInputStream zis = new ZipInputStream(new BufferedInputStream(is))) {
-                        ZipEntry entry;
-                        byte[] buf = new byte[16 * 1024];
-                        while ((entry = zis.getNextEntry()) != null) {
-                            String name = entry.getName();
-                            if (name == null || name.isEmpty() || name.contains("..")) {
-                                zis.closeEntry();
-                                continue;
-                            }
-                            File outFile = new File(root, name);
-                            String outCanon = outFile.getCanonicalPath();
-                            if (!outCanon.startsWith(rootCanon + File.separator) && !outCanon.equals(rootCanon)) {
-                                zis.closeEntry();
-                                continue;
-                            }
-                            if (entry.isDirectory()) {
-                                if (!outFile.exists()) {
-                                    //noinspection ResultOfMethodCallIgnored
-                                    outFile.mkdirs();
-                                }
-                            } else {
-                                File parent = outFile.getParentFile();
-                                if (parent != null && !parent.exists()) {
-                                    //noinspection ResultOfMethodCallIgnored
-                                    parent.mkdirs();
-                                }
-                                if ("merge".equals(mode) && outFile.exists() && name.toLowerCase().endsWith(".md")) {
-                                    outFile = resolveCollision(outFile);
-                                }
-                                try (FileOutputStream fos = new FileOutputStream(outFile)) {
-                                    int n;
-                                    while ((n = zis.read(buf)) != -1) {
-                                        fos.write(buf, 0, n);
-                                    }
-                                    fos.flush();
-                                }
-                                restored++;
-                            }
-                            zis.closeEntry();
-                        }
-                    }
+                    restored = extractZipStream(is, mode);
                 }
 
                 JSObject ret = new JSObject();
@@ -165,6 +160,60 @@ public class MigrationPackPlugin extends Plugin {
                 call.reject("导入恢复失败: " + ex.getMessage());
             }
         });
+    }
+
+    private int extractZipStream(InputStream is, String mode) throws IOException {
+        Context ctx = getContext();
+        File root = LocalMdFilePlugin.getNotesRootDir(ctx);
+        String rootCanon = root.getCanonicalPath();
+
+        if ("overwrite".equals(mode)) {
+            clearDirectoryChildren(root);
+        }
+
+        int restored = 0;
+        try (ZipInputStream zis = new ZipInputStream(new BufferedInputStream(is))) {
+            ZipEntry entry;
+            byte[] buf = new byte[16 * 1024];
+            while ((entry = zis.getNextEntry()) != null) {
+                String name = entry.getName();
+                if (name == null || name.isEmpty() || name.contains("..")) {
+                    zis.closeEntry();
+                    continue;
+                }
+                File outFile = new File(root, name);
+                String outCanon = outFile.getCanonicalPath();
+                if (!outCanon.startsWith(rootCanon + File.separator) && !outCanon.equals(rootCanon)) {
+                    zis.closeEntry();
+                    continue;
+                }
+                if (entry.isDirectory()) {
+                    if (!outFile.exists()) {
+                        //noinspection ResultOfMethodCallIgnored
+                        outFile.mkdirs();
+                    }
+                } else {
+                    File parent = outFile.getParentFile();
+                    if (parent != null && !parent.exists()) {
+                        //noinspection ResultOfMethodCallIgnored
+                        parent.mkdirs();
+                    }
+                    if ("merge".equals(mode) && outFile.exists() && name.toLowerCase().endsWith(".md")) {
+                        outFile = resolveCollision(outFile);
+                    }
+                    try (FileOutputStream fos = new FileOutputStream(outFile)) {
+                        int n;
+                        while ((n = zis.read(buf)) != -1) {
+                            fos.write(buf, 0, n);
+                        }
+                        fos.flush();
+                    }
+                    restored++;
+                }
+                zis.closeEntry();
+            }
+        }
+        return restored;
     }
 
     private void zipDirectoryRecursive(File root, File current, ZipOutputStream zos, int[] count) throws IOException {

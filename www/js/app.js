@@ -25,7 +25,8 @@
     pendingPackImportText: null,
     longPressTimer: null,
     longPressFired: false,
-    toastTimer: null
+    toastTimer: null,
+    handledIncomingIds: new Set()
   };
 
   const $ = id => document.getElementById(id);
@@ -3017,6 +3018,105 @@
     }
   }
 
+  // ===== 接收外部 App / 微信「用其他应用打开」的 .mdpack 与 .md =====
+  function handleIncomingExternalFile(file) {
+    if (!file || !file.type) return;
+    if (file.id) {
+      if (ui.handledIncomingIds.has(file.id)) return;
+      ui.handledIncomingIds.add(file.id);
+    }
+
+    if (file.type === 'unsupported') {
+      showToast(`暂不支持打开「${file.name || '此文件'}」（仅支持 .md 与 .mdpack）`, 2800);
+      return;
+    }
+
+    if (file.type === 'mdpack') {
+      showModal(
+        `<div class="dialog-card">
+          <h3 class="sheet-title">收到 .mdpack 迁移包</h3>
+          <p class="dialog-msg">文件：${escapeHtml(file.name || 'backup.mdpack')}<br>请选择恢复方式：</p>
+          <div class="action-list">
+            <button class="action-item" id="inPackOverwrite">
+              <span><strong>完全覆盖恢复</strong>（换机推荐）</span>
+            </button>
+            <button class="action-item" id="inPackMerge">
+              <span><strong>合并导入防覆盖</strong>（同名自动加序号）</span>
+            </button>
+          </div>
+          <div class="dialog-actions">
+            <button class="pill-action-btn" id="inPackCancel">取消</button>
+          </div>
+        </div>`,
+        { center: true }
+      );
+      $('inPackCancel').onclick = closeModal;
+      const run = async mode => {
+        closeModal();
+        try {
+          showToast('正在恢复迁移包…', 1600);
+          const res = await B.importMdPackFromCache(file.cachePath, mode);
+          if (res && res.ok) {
+            applyTheme();
+            applyEditorFontSizes();
+            updateSettingsUi();
+            renderHome();
+            renderManager();
+            showToast(`${mode === 'overwrite' ? '完全恢复' : '合并导入'}完成（${res.fileCount || 0} 个文件）`, 2800);
+          } else {
+            showToast('恢复失败：请重试');
+          }
+        } catch (err) {
+          showToast('恢复失败：' + (err && err.message ? err.message : '文件格式错误'), 3000);
+        }
+      };
+      $('inPackOverwrite').onclick = () => run('overwrite');
+      $('inPackMerge').onclick = () => run('merge');
+      return;
+    }
+
+    if (file.type === 'md') {
+      const preview = String(file.content || '').trim().slice(0, 90) || '（空正文）';
+      showModal(
+        `<div class="dialog-card">
+          <h3 class="sheet-title">收到外部 .md 笔记</h3>
+          <p class="dialog-msg" style="font-weight:600;color:var(--text-primary)">${escapeHtml(file.name || '未命名.md')}</p>
+          <div class="path-code-box" style="max-height:84px;overflow:hidden;font-family:inherit;color:var(--text-body)">${escapeHtml(preview)}</div>
+          <div class="action-list">
+            <button class="action-item" id="inMdDefault">
+              <span><strong>导入到「默认」并打开</strong></span>
+            </button>
+            <button class="action-item" id="inMdPickFolder">
+              <span>选择文件夹导入并打开…</span>
+            </button>
+          </div>
+          <div class="dialog-actions">
+            <button class="pill-action-btn" id="inMdCancel">取消</button>
+          </div>
+        </div>`,
+        { center: true }
+      );
+      $('inMdCancel').onclick = closeModal;
+      const doImport = targetPath => {
+        const note = B.importSingleExternalMd(file.name, file.content, targetPath);
+        closeModal();
+        renderHome();
+        renderManager();
+        openEditor(note.id);
+        showToast(`已导入至「${B.getBaseName(targetPath)}」`);
+      };
+      $('inMdDefault').onclick = () => doImport('');
+      $('inMdPickFolder').onclick = () => {
+        closeModal();
+        openFolderPicker({
+          title: '选择导入目标文件夹',
+          selectedPath: '',
+          onPick: targetPath => doImport(targetPath)
+        });
+      };
+    }
+  }
+
   async function bootstrap() {
     B.init();
     applyTheme();
@@ -3027,12 +3127,15 @@
     window.__mdNotesHandleBack = () => goBackStep();
     renderHome();
 
-    // Android 真机挂载真实文件系统与生命周期强存
+    // Android 真机挂载真实文件系统、生命周期强存与外部文件接收
     const localPlugin = B.nativePlugin('LocalMdFile');
     if (localPlugin) {
       if (localPlugin.addListener) {
         localPlugin.addListener('appLifecyclePause', () => {
           if (ui.activeNote) flushEditorSave(false);
+        });
+        localPlugin.addListener('incomingFile', payload => {
+          handleIncomingExternalFile(payload);
         });
       }
       const hyd = await B.hydrateNative();
@@ -3042,6 +3145,13 @@
         renderHome();
         updateSettingsUi();
       }
+      // 处理冷启动传入的外部 .mdpack / .md 文件
+      try {
+        const pending = await B.consumePendingIncomingFile();
+        if (pending && pending.hasPending && pending.file) {
+          handleIncomingExternalFile(pending.file);
+        }
+      } catch (_) {}
       // 静默检测新版（不打扰用户）
       setTimeout(() => checkForAppUpdate(true), 2200);
     }

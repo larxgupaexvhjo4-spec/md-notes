@@ -38,6 +38,44 @@ public class LocalMdFilePlugin extends Plugin {
     public static final String ROOT_FOLDER_NAME = "MarkdownNotes";
     public static final String META_FILE_NAME = ".mdnotes_meta.json";
     private final ExecutorService executor = Executors.newSingleThreadExecutor();
+    private static volatile LocalMdFilePlugin activeInstance = null;
+    private static volatile JSObject pendingIncoming = null;
+
+    public static void deliverIncomingFile(JSObject payload) {
+        pendingIncoming = payload;
+        LocalMdFilePlugin inst = activeInstance;
+        if (inst != null) {
+            inst.notifyListeners("incomingFile", payload);
+        }
+    }
+
+    @Override
+    public void load() {
+        super.load();
+        activeInstance = this;
+    }
+
+    @Override
+    protected void handleOnDestroy() {
+        if (activeInstance == this) {
+            activeInstance = null;
+        }
+        super.handleOnDestroy();
+    }
+
+    @PluginMethod
+    public void consumePendingIncomingFile(PluginCall call) {
+        JSObject file = pendingIncoming;
+        pendingIncoming = null;
+        JSObject ret = new JSObject();
+        if (file != null) {
+            ret.put("hasPending", true);
+            ret.put("file", file);
+        } else {
+            ret.put("hasPending", false);
+        }
+        call.resolve(ret);
+    }
 
     public static boolean hasFullStoragePermission(Context ctx) {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {

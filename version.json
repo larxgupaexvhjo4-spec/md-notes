@@ -1,19 +1,19 @@
 {
-  "version": "1.1.0",
-  "versionCode": 2,
-  "publishedAt": "2026-12-21T13:15:00.000Z",
+  "version": "1.2.0",
+  "versionCode": 3,
+  "publishedAt": "2026-12-21T13:45:00.000Z",
   "forceUpdate": false,
   "notes": [
-    "桌面图标更换为暖黄渐变白色折角便签样式（全分辨率自适应）",
-    "APP 名称正式更名为「md笔记」（同包名固定签名无缝覆盖升级，不丢数据）",
-    "修复安卓全面屏左右边缘侧滑返回：原生接管系统侧滑与返回键，优先回退上一级或取消当前操作模式，根目录直接回桌面"
+    "修复微信及其他 App「用其他应用打开」.mdpack 迁移包与 .md 文件时不显示「md笔记」的问题",
+    "新增冷启动/热启动外部文件接收弹窗：打开 .mdpack 可选完全覆盖或合并防覆盖恢复",
+    "打开外部 .md 文件可直接导入「默认」或自选文件夹并立即进入编辑页；同时支持「分享到 md笔记」"
   ],
-  "apkUrl": "https://github.com/larxgupaexvhjo4-spec/md-notes/releases/download/v1.1.0/MdNotes-v1.1.0.apk",
+  "apkUrl": "https://github.com/larxgupaexvhjo4-spec/md-notes/releases/download/v1.2.0/MdNotes-v1.2.0.apk",
   "apkUrls": [
-    "https://hk.gh-proxy.org/https://github.com/larxgupaexvhjo4-spec/md-notes/releases/download/v1.1.0/MdNotes-v1.1.0.apk",
-    "https://gh-proxy.org/https://github.com/larxgupaexvhjo4-spec/md-notes/releases/download/v1.1.0/MdNotes-v1.1.0.apk",
-    "https://gh-proxy.com/https://github.com/larxgupaexvhjo4-spec/md-notes/releases/download/v1.1.0/MdNotes-v1.1.0.apk",
-    "https://ghproxy.net/https://github.com/larxgupaexvhjo4-spec/md-notes/releases/download/v1.1.0/MdNotes-v1.1.0.apk",
-    "https://github.com/larxgupaexvhjo4-spec/md-notes/releases/download/v1.1.0/MdNotes-v1.1.0.apk"
+    "https://hk.gh-proxy.org/https://github.com/larxgupaexvhjo4-spec/md-notes/releases/download/v1.2.0/MdNotes-v1.2.0.apk",
+    "https://gh-proxy.org/https://github.com/larxgupaexvhjo4-spec/md-notes/releases/download/v1.2.0/MdNotes-v1.2.0.apk",
+    "https://gh-proxy.com/https://github.com/larxgupaexvhjo4-spec/md-notes/releases/download/v1.2.0/MdNotes-v1.2.0.apk",
+    "https://ghproxy.net/https://github.com/larxgupaexvhjo4-spec/md-notes/releases/download/v1.2.0/MdNotes-v1.2.0.apk",
+    "https://github.com/larxgupaexvhjo4-spec/md-notes/releases/download/v1.2.0/MdNotes-v1.2.0.apk"
   ]
 }
