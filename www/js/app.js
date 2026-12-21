@@ -9,8 +9,9 @@
   const ui = {
     viewScope: { type: 'folder', path: '' }, // 'folder' | 'all' | 'private' | 'trash'
     batchMode: false,
-    batchPurpose: 'edit', // 'edit' | 'share'
+    batchPurpose: 'edit', // 'edit' | 'share' | 'merge'
     selectedIds: new Set(),
+    selectedOrder: [],
     managerEditMode: false,
     managerSnapshot: null,
     expandedFolders: new Set(),
@@ -138,6 +139,7 @@
     $('btnBatchPrivate').innerHTML = `${renderUiIcon('lock', 17)}<span>私密</span>`;
     $('btnBatchDelete').innerHTML = `${renderUiIcon('trash', 17)}<span>删除</span>`;
     $('btnDoBatchShare').innerHTML = `${renderUiIcon('share', 18)}<span>分享已选 (0)</span>`;
+    $('btnDoBatchMerge').innerHTML = `${renderUiIcon('merge', 18)}<span>合体已选 (0)</span>`;
 
     $('searchBarIcon').innerHTML = renderUiIcon('search', 18);
 
@@ -273,6 +275,7 @@
   function renderNoteCardHtml(note, opts = {}) {
     const isPinned = B.isNotePinned(note);
     const selected = ui.selectedIds.has(note.id);
+    const orderIdx = ui.batchMode && ui.batchPurpose === 'merge' ? ui.selectedOrder.indexOf(note.id) : -1;
     const titleRaw = note.title || (note.filename || '').replace(/\.md$/i, '') || '无标题';
     const previewRaw = (note.content || '').trim() || '（空正文）';
 
@@ -296,7 +299,7 @@
       <article class="note-card ${selected ? 'selected' : ''}" data-note-id="${escapeHtml(note.id)}" role="button" tabindex="0">
         <div class="note-card-head">
           <h3 class="note-card-title">${titleHtml}</h3>
-          ${ui.batchMode ? `<span class="note-select-circle">${selected ? renderUiIcon('check', 13) : ''}</span>` : ''}
+          ${ui.batchMode ? `<span class="note-select-circle ${orderIdx !== -1 ? 'order-badge' : ''}">${orderIdx !== -1 ? (orderIdx + 1) : (selected ? renderUiIcon('check', 13) : '')}</span>` : ''}
         </div>
         <p class="note-card-preview">${previewHtml}</p>
         <div class="note-card-meta">
@@ -433,8 +436,13 @@
           card,
           () => {
             if (ui.batchMode) {
-              if (ui.selectedIds.has(noteId)) ui.selectedIds.delete(noteId);
-              else ui.selectedIds.add(noteId);
+              if (ui.selectedIds.has(noteId)) {
+                ui.selectedIds.delete(noteId);
+                ui.selectedOrder = ui.selectedOrder.filter(id => id !== noteId);
+              } else {
+                ui.selectedIds.add(noteId);
+                ui.selectedOrder.push(noteId);
+              }
               updateBatchUi();
               renderHome();
               return;
@@ -471,19 +479,21 @@
     $('btnNewNote').classList.toggle('hidden', scope.type === 'trash' || ui.batchMode);
   }
 
-  // ===== 批量编辑 / 批量分享模式 =====
-  function enterBatchMode(purpose = 'edit') {
+  // ===== 批量编辑 / 批量分享 / 笔记合体模式 =====
+  function enterBatchMode(purpose = 'edit', preselectIds = []) {
     if (ui.viewScope.type === 'trash') {
       showToast('回收站内请直接点击单条还原或清空');
       return;
     }
     ui.batchMode = true;
     ui.batchPurpose = purpose;
-    ui.selectedIds.clear();
+    ui.selectedIds = new Set(preselectIds);
+    ui.selectedOrder = [...preselectIds];
     $('homeTopbarNormal').classList.add('hidden');
     $('homeTopbarBatch').classList.remove('hidden');
     $('batchBar').classList.toggle('hidden', purpose !== 'edit');
     $('batchShareBar').classList.toggle('hidden', purpose !== 'share');
+    $('batchMergeBar').classList.toggle('hidden', purpose !== 'merge');
     updateBatchUi();
     renderHome();
   }
@@ -492,10 +502,12 @@
     ui.batchMode = false;
     ui.batchPurpose = 'edit';
     ui.selectedIds.clear();
+    ui.selectedOrder = [];
     $('homeTopbarNormal').classList.remove('hidden');
     $('homeTopbarBatch').classList.add('hidden');
     $('batchBar').classList.add('hidden');
     $('batchShareBar').classList.add('hidden');
+    $('batchMergeBar').classList.add('hidden');
   }
 
   function updateBatchUi() {
@@ -505,6 +517,11 @@
     if (shareBtn) {
       shareBtn.disabled = n === 0;
       shareBtn.innerHTML = `${renderUiIcon('share', 18)}<span>分享已选 (${n})</span>`;
+    }
+    const mergeBtn = $('btnDoBatchMerge');
+    if (mergeBtn) {
+      mergeBtn.disabled = n < 2;
+      mergeBtn.innerHTML = `${renderUiIcon('merge', 18)}<span>${n < 2 ? `合体（至少选 2 篇，已选 ${n}）` : `合体已选 (${n})`}</span>`;
     }
     const allNotes = B.getNotesForView(ui.viewScope);
     $('btnBatchSelectAll').textContent =
@@ -545,6 +562,7 @@
     openPopover([
       { id: 'edit', icon: 'edit', label: '编辑（批量多选）', onClick: () => enterBatchMode('edit') },
       { id: 'batchShare', icon: 'share', label: '批量分享（图片 / .md）', onClick: () => enterBatchMode('share') },
+      { id: 'batchMerge', icon: 'merge', label: '合体（合并多篇笔记）', onClick: () => enterBatchMode('merge') },
       {
         id: 'view',
         icon: s.viewMode === 'grid' ? 'list' : 'grid',
@@ -643,6 +661,12 @@
               <span class="action-item-left">${renderUiIcon('pin', 18)}<span>${pinned ? '取消置顶' : '置顶便签'}</span></span>
             </button>
           ` : ''}
+          <button class="action-item" id="actShare">
+            <span class="action-item-left">${renderUiIcon('share', 18)}<span>分享便签</span></span>
+          </button>
+          <button class="action-item" id="actMerge">
+            <span class="action-item-left">${renderUiIcon('merge', 18)}<span>合体（合并多篇笔记）</span></span>
+          </button>
           <button class="action-item" id="actMove">
             <span class="action-item-left">${renderUiIcon('folder', 18)}<span>移动到文件夹</span></span>
           </button>
@@ -665,6 +689,15 @@
         showToast(pinned ? '已取消置顶' : '已置顶');
       };
     }
+    $('actShare').onclick = () => {
+      closeModal();
+      openShareModal([note]);
+    };
+    $('actMerge').onclick = () => {
+      closeModal();
+      enterBatchMode('merge', [noteId]);
+      showToast('已预选第 1 篇，请继续选择要合体的笔记');
+    };
     $('actMove').onclick = () => {
       closeModal();
       openFolderPicker({
@@ -2571,15 +2604,35 @@
         openShareModal(notes);
         return;
       }
+      if (ui.batchPurpose === 'merge') {
+        if (ui.selectedOrder.length < 2) {
+          showToast('请至少选择 2 篇笔记进行合体');
+          return;
+        }
+        openMergeConfirmModal();
+        return;
+      }
       exitBatchMode();
       renderHome();
     };
     $('btnBatchSelectAll').onclick = () => {
       const list = B.getNotesForView(ui.viewScope);
-      if (ui.selectedIds.size === list.length) ui.selectedIds.clear();
-      else list.forEach(n => ui.selectedIds.add(n.id));
+      if (ui.selectedIds.size === list.length) {
+        ui.selectedIds.clear();
+        ui.selectedOrder = [];
+      } else {
+        ui.selectedIds = new Set(list.map(n => n.id));
+        ui.selectedOrder = list.map(n => n.id);
+      }
       updateBatchUi();
       renderHome();
+    };
+    $('btnDoBatchMerge').onclick = () => {
+      if (ui.selectedOrder.length < 2) {
+        showToast('请至少选择 2 篇笔记进行合体');
+        return;
+      }
+      openMergeConfirmModal();
     };
     $('btnBatchPin').onclick = () => {
       if (!ui.selectedIds.size) return showToast('请先选择便签');
@@ -3018,7 +3071,119 @@
     }
   }
 
-  // ===== 接收外部 App / 微信「用其他应用打开」的 .mdpack 与 .md =====
+  // ===== 笔记合体确认弹窗（编辑标题 + 上下微调顺序 + 可选移入回收站） =====
+  function openMergeConfirmModal() {
+    let orderIds = ui.selectedOrder.filter(id => !!B.getNoteById(id));
+    if (orderIds.length < 2) {
+      showToast('请至少选择 2 篇笔记进行合体');
+      return;
+    }
+    const getNoteTitle = id => {
+      const n = B.getNoteById(id);
+      if (!n) return '无标题';
+      return (n.title || (n.filename || '').replace(/\.md$/i, '') || '无标题').trim();
+    };
+
+    let titleEdited = false;
+    let currentTitle = getNoteTitle(orderIds[0]);
+    let trashOriginals = false;
+
+    showModal(
+      `<div class="sheet">
+        <div class="sheet-handle"></div>
+        <div class="sheet-header">
+          <h3 class="sheet-title">合体 ${orderIds.length} 篇笔记</h3>
+          <button class="pill-action-btn" id="mgCancel">取消</button>
+        </div>
+        <div>
+          <div class="picker-section-title">合体后的笔记标题（默认保留第 1 篇标题）</div>
+          <div class="nb-name-box">
+            <input type="text" class="nb-name-input" id="mergeTitleInput" value="${escapeHtml(currentTitle)}" placeholder="输入合体后的笔记标题" maxlength="80" autocomplete="off">
+          </div>
+        </div>
+        <div>
+          <div class="picker-section-title">排列顺序（正文中每篇用「## 标题」单独成行区分）</div>
+          <div class="merge-order-list" id="mergeOrderList"></div>
+        </div>
+        <div class="share-merge-row">
+          <span>合体后将原笔记移入最近删除</span>
+          <button class="toggle" id="toggleMergeTrash" role="switch" aria-checked="false" aria-label="合体后移入最近删除"></button>
+        </div>
+        <button class="batch-share-primary" id="btnConfirmMerge">${renderUiIcon('merge', 18)}<span>确认合体并打开</span></button>
+      </div>`
+    );
+
+    const renderOrderList = () => {
+      const el = $('mergeOrderList');
+      if (!el) return;
+      el.innerHTML = orderIds
+        .map((id, idx) => `
+          <div class="merge-order-item">
+            <span class="merge-idx">${idx + 1}</span>
+            <span class="merge-item-title">${escapeHtml(getNoteTitle(id))}</span>
+            <div class="merge-move-btns">
+              <button type="button" class="merge-move-btn" data-mg-up="${idx}" ${idx === 0 ? 'disabled' : ''} aria-label="上移">↑</button>
+              <button type="button" class="merge-move-btn" data-mg-down="${idx}" ${idx === orderIds.length - 1 ? 'disabled' : ''} aria-label="下移">↓</button>
+            </div>
+          </div>
+        `)
+        .join('');
+      el.querySelectorAll('[data-mg-up]').forEach(btn => {
+        btn.onclick = () => {
+          const i = Number(btn.getAttribute('data-mg-up'));
+          if (i <= 0) return;
+          const tmp = orderIds[i - 1];
+          orderIds[i - 1] = orderIds[i];
+          orderIds[i] = tmp;
+          if (!titleEdited && $('mergeTitleInput')) $('mergeTitleInput').value = getNoteTitle(orderIds[0]);
+          renderOrderList();
+        };
+      });
+      el.querySelectorAll('[data-mg-down]').forEach(btn => {
+        btn.onclick = () => {
+          const i = Number(btn.getAttribute('data-mg-down'));
+          if (i >= orderIds.length - 1) return;
+          const tmp = orderIds[i + 1];
+          orderIds[i + 1] = orderIds[i];
+          orderIds[i] = tmp;
+          if (!titleEdited && $('mergeTitleInput')) $('mergeTitleInput').value = getNoteTitle(orderIds[0]);
+          renderOrderList();
+        };
+      });
+    };
+
+    $('mergeTitleInput').addEventListener('input', () => {
+      titleEdited = true;
+    });
+    $('toggleMergeTrash').onclick = () => {
+      trashOriginals = !trashOriginals;
+      $('toggleMergeTrash').classList.toggle('on', trashOriginals);
+      $('toggleMergeTrash').setAttribute('aria-checked', String(trashOriginals));
+    };
+    $('mgCancel').onclick = closeModal;
+    $('btnConfirmMerge').onclick = () => {
+      const titleVal = $('mergeTitleInput').value.trim() || getNoteTitle(orderIds[0]);
+      const zone = ui.viewScope.type === 'private' ? 'private' : 'normal';
+      const folderPath = ui.viewScope.type === 'folder' ? ui.viewScope.path : '';
+      const merged = B.mergeNotes(orderIds, titleVal, {
+        folderPath,
+        zone,
+        moveOriginalsToTrash: trashOriginals
+      });
+      closeModal();
+      exitBatchMode();
+      renderHome();
+      renderManager();
+      if (merged) {
+        openEditor(merged.id);
+        showToast(`已合体 ${orderIds.length} 篇笔记${trashOriginals ? '（原稿已移入回收站）' : ''}`, 2400);
+      }
+    };
+
+    renderOrderList();
+  }
+
+  // ===== 接收外部 App / 微信「用其他应用打开」的 .mdpack / .md / Word 等文档 =====
   function handleIncomingExternalFile(file) {
     if (!file || !file.type) return;
     if (file.id) {
@@ -3027,7 +3192,76 @@
     }
 
     if (file.type === 'unsupported') {
-      showToast(`暂不支持打开「${file.name || '此文件'}」（仅支持 .md 与 .mdpack）`, 2800);
+      showToast(`暂不支持打开「${file.name || '此文件'}」`, 2800);
+      return;
+    }
+
+    if (file.type === 'doc_unsupported') {
+      showModal(
+        `<div class="dialog-card">
+          <h3 class="sheet-title">无法直接解析此文档</h3>
+          <p class="dialog-msg">${escapeHtml(file.reason || '建议另存为 .docx 后再导入')}</p>
+          <div class="dialog-actions">
+            <button class="pill-action-btn primary" id="duClose">取消</button>
+          </div>
+        </div>`,
+        { center: true }
+      );
+      $('duClose').onclick = closeModal;
+      return;
+    }
+
+    if (file.type === 'doc_convert') {
+      const mdContent = String(file.content || '');
+      const defaultTitle = (file.defaultTitle || file.name || '转换文档').replace(/\.(docx|doc|rtf|html|htm|md|markdown|txt)$/i, '');
+      const folderOpts = ['<option value="">默认（根目录）</option>']
+        .concat(
+          flattenFoldersTree().map(n =>
+            `<option value="${escapeHtml(n.path)}">${'　'.repeat(n.depth)}${escapeHtml(n.name)}</option>`
+          )
+        )
+        .join('');
+      const preview = mdContent.trim().slice(0, 420) || '（文档内容为空）';
+      const fmt = file.sourceFormat || '文档';
+
+      showModal(
+        `<div class="sheet">
+          <div class="sheet-handle"></div>
+          <div class="sheet-header">
+            <h3 class="sheet-title">${escapeHtml(fmt)} 一键转为 .md</h3>
+            <button class="pill-action-btn" id="dcCancel">取消</button>
+          </div>
+          <p class="dialog-msg" style="margin:0">原文件：${escapeHtml(file.name || '')}（约 ${countWords(mdContent)} 字）</p>
+          ${file.warning ? `<div class="doc-convert-warning">${escapeHtml(file.warning)}</div>` : ''}
+          <div>
+            <div class="picker-section-title">保存文件名（可保留或修改）</div>
+            <div class="nb-name-box">
+              <input type="text" class="nb-name-input" id="convTitleInput" value="${escapeHtml(defaultTitle)}" placeholder="输入笔记文件名" maxlength="80" autocomplete="off">
+              <span style="font-size:12px;color:var(--text-muted);flex-shrink:0">.md</span>
+            </div>
+          </div>
+          <div>
+            <div class="picker-section-title">保存到文件夹</div>
+            <select class="nb-parent-select" id="convFolderSelect">${folderOpts}</select>
+          </div>
+          <div>
+            <div class="picker-section-title">转换预览</div>
+            <div class="path-code-box" style="max-height:110px;overflow-y:auto;font-family:inherit;white-space:pre-wrap;color:var(--text-body)">${escapeHtml(preview)}</div>
+          </div>
+          <button class="batch-share-primary" id="btnConfirmDocConvert">${renderUiIcon('fileText', 18)}<span>一键转为 .md 并打开</span></button>
+        </div>`
+      );
+      $('dcCancel').onclick = closeModal;
+      $('btnConfirmDocConvert').onclick = () => {
+        const finalName = $('convTitleInput').value.trim() || defaultTitle;
+        const targetFolder = $('convFolderSelect').value || '';
+        const note = B.importSingleExternalMd(finalName, mdContent, targetFolder);
+        closeModal();
+        renderHome();
+        renderManager();
+        openEditor(note.id);
+        showToast(`已转为「${note.filename}」`);
+      };
       return;
     }
 
@@ -3125,6 +3359,7 @@
     bindEvents();
     bindEdgeSwipeBack();
     window.__mdNotesHandleBack = () => goBackStep();
+    window.__mdNotesTestIncoming = file => handleIncomingExternalFile(file);
     renderHome();
 
     // Android 真机挂载真实文件系统、生命周期强存与外部文件接收

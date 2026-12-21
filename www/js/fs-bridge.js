@@ -187,6 +187,38 @@
     return created;
   }
 
+  // 多篇笔记按顺序合体（每篇用「## 标题」单独成行 + 空行分隔；可选将原笔记移入最近删除）
+  function mergeNotes(orderedIds, targetTitle, opts = {}) {
+    const notes = (orderedIds || [])
+      .map(id => state.notes.find(n => n.id === id))
+      .filter(Boolean);
+    if (notes.length < 2) return null;
+
+    const firstTitle = (notes[0].title || (notes[0].filename || '').replace(/\.md$/i, '') || '未命名').trim();
+    const finalTitle = (targetTitle || '').trim() || firstTitle;
+    const body = notes
+      .map(n => {
+        const t = (n.title || (n.filename || '').replace(/\.md$/i, '') || '无标题').trim();
+        const c = (n.content || '').trim();
+        return c ? `## ${t}\n\n${c}` : `## ${t}`;
+      })
+      .join('\n\n');
+
+    const zone = opts.zone === 'private' ? 'private' : 'normal';
+    const folderPath = zone === 'normal' ? (opts.folderPath || '') : '';
+    if (zone === 'normal') ensureFolderChain(folderPath);
+
+    if (opts.moveOriginalsToTrash) {
+      notes.forEach(n => moveNoteToTrash(n.id));
+    }
+
+    const draft = createDraftNote(folderPath, zone);
+    draft.title = finalTitle;
+    draft.content = body;
+    const res = saveNote(draft);
+    return res && res.saved ? res.saved : null;
+  }
+
   function pad2(n) {
     return String(n).padStart(2, '0');
   }
@@ -1153,6 +1185,7 @@
     importExternalFilesAsync,
     importRawMdFileObjects,
     importSingleExternalMd,
+    mergeNotes,
     consumePendingIncomingFile,
     exportMdPack,
     exportMdPackNative,

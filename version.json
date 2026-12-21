@@ -1,19 +1,19 @@
 {
-  "version": "1.2.0",
-  "versionCode": 3,
-  "publishedAt": "2026-12-21T13:45:00.000Z",
+  "version": "1.3.0",
+  "versionCode": 4,
+  "publishedAt": "2026-12-21T14:05:00.000Z",
   "forceUpdate": false,
   "notes": [
-    "修复微信及其他 App「用其他应用打开」.mdpack 迁移包与 .md 文件时不显示「md笔记」的问题",
-    "新增冷启动/热启动外部文件接收弹窗：打开 .mdpack 可选完全覆盖或合并防覆盖恢复",
-    "打开外部 .md 文件可直接导入「默认」或自选文件夹并立即进入编辑页；同时支持「分享到 md笔记」"
+    "新增 Word 等文档一键转 .md：微信或其他 App 打开 .docx/.doc/.rtf/.html/.txt 可用 md笔记 打开并离线转换，文件名可保留或修改",
+    "新增笔记「合体」功能：长按单篇笔记新增「分享」与「合体」；右上角 ⋮ 更多菜单新增「合体」",
+    "合体支持按勾选顺序标号 1/2/3、↑↓ 调序、默认填第 1 篇标题可改，正文以「## 标题」单独成行分隔，并提供默认关闭的「合体后将原笔记移入最近删除」开关"
   ],
-  "apkUrl": "https://github.com/larxgupaexvhjo4-spec/md-notes/releases/download/v1.2.0/MdNotes-v1.2.0.apk",
+  "apkUrl": "https://github.com/larxgupaexvhjo4-spec/md-notes/releases/download/v1.3.0/MdNotes-v1.3.0.apk",
   "apkUrls": [
-    "https://hk.gh-proxy.org/https://github.com/larxgupaexvhjo4-spec/md-notes/releases/download/v1.2.0/MdNotes-v1.2.0.apk",
-    "https://gh-proxy.org/https://github.com/larxgupaexvhjo4-spec/md-notes/releases/download/v1.2.0/MdNotes-v1.2.0.apk",
-    "https://gh-proxy.com/https://github.com/larxgupaexvhjo4-spec/md-notes/releases/download/v1.2.0/MdNotes-v1.2.0.apk",
-    "https://ghproxy.net/https://github.com/larxgupaexvhjo4-spec/md-notes/releases/download/v1.2.0/MdNotes-v1.2.0.apk",
-    "https://github.com/larxgupaexvhjo4-spec/md-notes/releases/download/v1.2.0/MdNotes-v1.2.0.apk"
+    "https://hk.gh-proxy.org/https://github.com/larxgupaexvhjo4-spec/md-notes/releases/download/v1.3.0/MdNotes-v1.3.0.apk",
+    "https://gh-proxy.org/https://github.com/larxgupaexvhjo4-spec/md-notes/releases/download/v1.3.0/MdNotes-v1.3.0.apk",
+    "https://gh-proxy.com/https://github.com/larxgupaexvhjo4-spec/md-notes/releases/download/v1.3.0/MdNotes-v1.3.0.apk",
+    "https://ghproxy.net/https://github.com/larxgupaexvhjo4-spec/md-notes/releases/download/v1.3.0/MdNotes-v1.3.0.apk",
+    "https://github.com/larxgupaexvhjo4-spec/md-notes/releases/download/v1.3.0/MdNotes-v1.3.0.apk"
   ]
 }

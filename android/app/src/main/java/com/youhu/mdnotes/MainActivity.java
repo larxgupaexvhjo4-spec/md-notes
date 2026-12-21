@@ -142,21 +142,85 @@ public class MainActivity extends BridgeActivity {
                     && header[1] == 0x4B
                     && header[2] == 0x03
                     && header[3] == 0x04;
+                boolean isOle2 = headerLen == 4
+                    && (header[0] & 0xFF) == 0xD0
+                    && (header[1] & 0xFF) == 0xCF
+                    && (header[2] & 0xFF) == 0x11
+                    && (header[3] & 0xFF) == 0xE0;
 
                 JSObject payload = new JSObject();
                 payload.put("id", UUID.randomUUID().toString());
                 payload.put("name", displayName);
+                String defaultTitle = DocToMarkdownConverter.stripExtension(displayName);
 
-                if (lower.endsWith(".mdpack") || isZip) {
+                // 优先区分 ZIP：含 word/document.xml 识别为 .docx Word 文档，否则视为 .mdpack 迁移包
+                if (isZip || lower.endsWith(".docx")) {
+                    if (isZip && DocToMarkdownConverter.isDocxZip(tempFile)) {
+                        String md = DocToMarkdownConverter.convertDocxToMarkdown(tempFile);
+                        //noinspection ResultOfMethodCallIgnored
+                        tempFile.delete();
+                        payload.put("type", "doc_convert");
+                        payload.put("sourceFormat", "DOCX");
+                        payload.put("defaultTitle", defaultTitle);
+                        payload.put("content", md);
+                        LocalMdFilePlugin.deliverIncomingFile(payload);
+                        return;
+                    }
                     payload.put("type", "mdpack");
                     payload.put("cachePath", tempFile.getAbsolutePath());
                     LocalMdFilePlugin.deliverIncomingFile(payload);
                     return;
                 }
 
+                // 旧版二进制 .doc 文档（尽力提取纯文本兜底）
+                if (lower.endsWith(".doc") || isOle2) {
+                    String extracted = DocToMarkdownConverter.tryExtractLegacyDocText(tempFile);
+                    //noinspection ResultOfMethodCallIgnored
+                    tempFile.delete();
+                    if (extracted.length() >= 8) {
+                        payload.put("type", "doc_convert");
+                        payload.put("sourceFormat", "DOC");
+                        payload.put("defaultTitle", defaultTitle);
+                        payload.put("content", extracted);
+                        payload.put("warning", "旧版 .doc 格式仅支持纯文本提取，如需保留标题/表格排版建议在 WPS/Word 另存为 .docx");
+                    } else {
+                        payload.put("type", "doc_unsupported");
+                        payload.put("reason", "旧版二进制 .doc 文档可能已加密或包含复杂排版，建议在 WPS/Word 中另存为 .docx 后再用 md笔记 打开。");
+                    }
+                    LocalMdFilePlugin.deliverIncomingFile(payload);
+                    return;
+                }
+
+                // RTF 文档转 Markdown
+                if (lower.endsWith(".rtf")) {
+                    String md = DocToMarkdownConverter.convertRtfToMarkdown(tempFile);
+                    //noinspection ResultOfMethodCallIgnored
+                    tempFile.delete();
+                    payload.put("type", "doc_convert");
+                    payload.put("sourceFormat", "RTF");
+                    payload.put("defaultTitle", defaultTitle);
+                    payload.put("content", md);
+                    LocalMdFilePlugin.deliverIncomingFile(payload);
+                    return;
+                }
+
+                // HTML 文档转 Markdown
+                if (lower.endsWith(".html") || lower.endsWith(".htm")) {
+                    String html = DocToMarkdownConverter.readTextSmart(tempFile);
+                    String md = DocToMarkdownConverter.convertHtmlToMarkdown(html);
+                    //noinspection ResultOfMethodCallIgnored
+                    tempFile.delete();
+                    payload.put("type", "doc_convert");
+                    payload.put("sourceFormat", "HTML");
+                    payload.put("defaultTitle", defaultTitle);
+                    payload.put("content", md);
+                    LocalMdFilePlugin.deliverIncomingFile(payload);
+                    return;
+                }
+
                 boolean isTextExt = lower.endsWith(".md") || lower.endsWith(".markdown") || lower.endsWith(".txt");
                 if (isTextExt || (total > 0 && total <= 5L * 1024L * 1024L && isLikelyPlainText(tempFile))) {
-                    String content = readUtf8File(tempFile);
+                    String content = DocToMarkdownConverter.readTextSmart(tempFile);
                     //noinspection ResultOfMethodCallIgnored
                     tempFile.delete();
                     String finalName = isTextExt ? displayName : (displayName + ".md");
