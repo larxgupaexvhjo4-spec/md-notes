@@ -1,0 +1,19 @@
+{
+  "name": "md-notes",
+  "version": "1.0.0",
+  "private": true,
+  "description": "MD便签 — 个人自用安卓离线 Markdown 便签 APP（仿 OPPO 便签交互，零外部 CDN）",
+  "scripts": {
+    "cap:sync": "npx cap sync android",
+    "cap:open": "npx cap open android"
+  },
+  "dependencies": {
+    "@capacitor/android": "^6.2.0",
+    "@capacitor/core": "^6.2.0",
+    "@capacitor/haptics": "^6.0.2",
+    "@capacitor/status-bar": "^6.0.2"
+  },
+  "devDependencies": {
+    "@capacitor/cli": "^6.2.0"
+  }
+}

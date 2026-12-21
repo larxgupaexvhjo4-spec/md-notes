@@ -1,0 +1,19 @@
+{
+  "version": "1.0.0",
+  "versionCode": 1,
+  "publishedAt": "2026-12-21T11:00:00.000Z",
+  "forceUpdate": false,
+  "notes": [
+    "首版发布：仿 OPPO 便签极简纯文本 Markdown 便签（深/浅/跟随系统三主题）",
+    "支持多层文件夹树、12色×21图标自定义、置顶/排序/批量编辑/全文搜索",
+    "支持 9 点手势+指纹私密锁、30天回收站、扫描导入与 .mdpack 换机备份"
+  ],
+  "apkUrl": "https://github.com/larxgupaexvhjo4-spec/md-notes/releases/download/v1.0.0/MdNotes-v1.0.0.apk",
+  "apkUrls": [
+    "https://hk.gh-proxy.org/https://github.com/larxgupaexvhjo4-spec/md-notes/releases/download/v1.0.0/MdNotes-v1.0.0.apk",
+    "https://gh-proxy.org/https://github.com/larxgupaexvhjo4-spec/md-notes/releases/download/v1.0.0/MdNotes-v1.0.0.apk",
+    "https://gh-proxy.com/https://github.com/larxgupaexvhjo4-spec/md-notes/releases/download/v1.0.0/MdNotes-v1.0.0.apk",
+    "https://ghproxy.net/https://github.com/larxgupaexvhjo4-spec/md-notes/releases/download/v1.0.0/MdNotes-v1.0.0.apk",
+    "https://github.com/larxgupaexvhjo4-spec/md-notes/releases/download/v1.0.0/MdNotes-v1.0.0.apk"
+  ]
+}

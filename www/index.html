@@ -1,0 +1,342 @@
+<!DOCTYPE html>
+<html lang="zh-CN" data-theme="dark">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
+  <meta name="theme-color" content="#000000" id="metaThemeColor">
+  <title>MD便签</title>
+  <link rel="stylesheet" href="css/style.css">
+</head>
+<body>
+  <div class="app-shell" id="appShell">
+
+    <!-- 1. 首页（根目录层级 / 子文件夹 / 全部便签 / 私密区 / 回收站） -->
+    <section class="view" id="viewHome">
+      <header class="topbar" id="homeTopbarNormal">
+        <div class="topbar-left"></div>
+        <div class="topbar-right topbar-right-4">
+          <button class="circle-btn" id="btnOpenSearch" aria-label="搜索便签"></button>
+          <button class="circle-btn" id="btnHomeEdit" aria-label="编辑多选"></button>
+          <button class="circle-btn" id="btnHomeBatchShare" aria-label="批量分享"></button>
+          <button class="circle-btn" id="btnHomeMore" aria-label="更多菜单"></button>
+        </div>
+      </header>
+
+      <header class="topbar hidden" id="homeTopbarBatch">
+        <div class="topbar-left">
+          <span class="topbar-title batch-count" id="batchCountText">已选 0 项</span>
+        </div>
+        <div class="topbar-right batch-actions">
+          <button class="pill-action-btn compact" id="btnBatchSelectAll">全选</button>
+          <button class="pill-action-btn compact" id="btnBatchCancel">取消</button>
+          <button class="pill-action-btn compact primary" id="btnBatchDone">完成</button>
+        </div>
+      </header>
+
+      <div class="home-header hidden" id="homeHeader">
+        <nav class="breadcrumb hidden" id="homeBreadcrumb" aria-label="路径面包屑"></nav>
+        <div class="home-title-row">
+          <h1 class="home-title" id="homeTitle">便签</h1>
+        </div>
+        <p class="home-subtitle" id="homeSubtitle">0篇便签</p>
+      </div>
+
+      <div class="zone-banner hidden" id="zoneBanner">
+        <span id="zoneBannerText"></span>
+        <button class="pill-action-btn danger hidden" id="btnEmptyTrash">清空回收站</button>
+        <button class="pill-action-btn hidden" id="btnLockPrivateNow">立即锁定</button>
+      </div>
+
+      <div class="capsule-bar" id="homeCapsuleBar">
+        <button class="drawer-trigger" id="btnOpenManager" aria-label="分组管理"></button>
+        <div class="capsule-scroll" id="capsuleScroll"></div>
+      </div>
+
+      <main class="scroll-area" id="homeScroll">
+        <div class="section-label hidden" id="subfoldersLabel">
+          <span>子文件夹</span>
+        </div>
+        <div class="folder-cards-grid hidden" id="subfoldersGrid"></div>
+        <div class="notes-container" id="notesContainer"></div>
+        <div class="empty-state hidden" id="homeEmpty">
+          <div class="empty-state-icon" id="homeEmptyIcon"></div>
+          <p id="homeEmptyText">暂无便签，点击右下角 + 开始记录</p>
+        </div>
+      </main>
+
+      <button class="fab" id="btnNewNote" aria-label="新建便签"></button>
+
+      <div class="batch-bar hidden" id="batchBar">
+        <button class="batch-btn" id="btnBatchPin"></button>
+        <button class="batch-btn" id="btnBatchMove"></button>
+        <button class="batch-btn" id="btnBatchShare"></button>
+        <button class="batch-btn" id="btnBatchPrivate"></button>
+        <button class="batch-btn danger" id="btnBatchDelete"></button>
+      </div>
+
+      <div class="batch-bar hidden" id="batchShareBar">
+        <button class="batch-share-primary" id="btnDoBatchShare"></button>
+      </div>
+    </section>
+
+    <!-- 2. 搜索浮层 -->
+    <section class="view view-overlay hidden" id="viewSearch">
+      <div class="search-bar-row">
+        <div class="search-input-wrap">
+          <span id="searchBarIcon"></span>
+          <input type="search" id="searchInput" placeholder="搜索标题或正文…" autocomplete="off">
+        </div>
+        <button class="pill-action-btn" id="btnCloseSearch">取消</button>
+      </div>
+      <div class="scroll-area" id="searchScroll">
+        <div class="section-label">
+          <span id="searchScopeLabel">全局搜索（不含私密与回收站）</span>
+        </div>
+        <div class="notes-container list-mode" id="searchResults"></div>
+        <div class="empty-state hidden" id="searchEmpty">
+          <p id="searchEmptyText">输入关键词实时查找标题与正文</p>
+        </div>
+      </div>
+    </section>
+
+    <!-- 3. 分组管理页（树形笔记本目录） -->
+    <section class="view view-overlay hidden" id="viewManager">
+      <header class="topbar">
+        <div class="topbar-left">
+          <button class="circle-btn" id="btnCloseManager" aria-label="关闭分组管理"></button>
+          <span class="topbar-title">分组管理</span>
+        </div>
+        <div class="topbar-right">
+          <button class="circle-btn" id="btnManagerAddFolder" aria-label="新建文件夹"></button>
+        </div>
+      </header>
+      <div class="manager-scroll" id="managerScroll">
+        <div class="group-card">
+          <button class="group-row" id="btnGoAllNotes">
+            <span class="folder-icon-badge" style="background:#F5A623;color:#1A1200" id="iconAllNotes"></span>
+            <span class="group-row-main">
+              <span class="group-row-title">全部便签</span>
+            </span>
+            <span class="group-row-count" id="countAllNotes">0</span>
+            <span class="tree-chevron" id="chevAllNotes"></span>
+          </button>
+          <button class="group-row" id="btnGoRootNotes">
+            <span class="folder-icon-badge" style="background:#8E8E93" id="iconRootNotes"></span>
+            <span class="group-row-main">
+              <span class="group-row-title">默认（根目录）</span>
+            </span>
+            <span class="group-row-count" id="countRootNotes">0</span>
+            <span class="tree-chevron" id="chevRootNotes"></span>
+          </button>
+        </div>
+
+        <div class="drag-root-drop hidden" id="dragRootDropZone">松手移至顶层根目录</div>
+
+        <div class="section-label" id="managerSectionHead">
+          <span>我的分组</span>
+          <div style="display:flex;align-items:center;gap:6px">
+            <span id="managerEditHint" class="hidden" style="color:var(--accent);font-size:11px">长按可拖动</span>
+            <button class="mini-pill-btn" id="btnManagerManage">管理</button>
+            <button class="mini-pill-btn hidden" id="btnManagerCancel">取消</button>
+            <button class="mini-pill-btn active hidden" id="btnManagerDone">完成</button>
+          </div>
+        </div>
+        <div class="group-card" id="managerFolderTree"></div>
+
+        <div class="group-card">
+          <button class="group-row" id="btnGoPrivate">
+            <span class="folder-icon-badge" style="background:#9C59F5" id="iconPrivate"></span>
+            <span class="group-row-main">
+              <span class="group-row-title">私密便签</span>
+            </span>
+            <span class="group-row-count" id="countPrivateLabel">已锁定</span>
+            <span class="tree-chevron" id="chevPrivate"></span>
+          </button>
+          <button class="group-row" id="btnGoTrash">
+            <span class="folder-icon-badge" style="background:#FF4D5E" id="iconTrash"></span>
+            <span class="group-row-main">
+              <span class="group-row-title">最近删除</span>
+            </span>
+            <span class="group-row-count" id="countTrash">0</span>
+            <span class="tree-chevron" id="chevTrash"></span>
+          </button>
+        </div>
+
+        <button class="scan-wide-btn" id="btnManagerScan"></button>
+      </div>
+    </section>
+
+    <!-- 4. 极简纯文本编辑页（无底部工具栏） -->
+    <section class="view view-editor hidden" id="viewEditor">
+      <header class="topbar editor-topbar">
+        <div class="topbar-left">
+          <button class="circle-btn" id="btnEditorBack" aria-label="返回"></button>
+        </div>
+        <div class="topbar-right">
+          <button class="circle-btn" id="btnEditorUndo" aria-label="撤销" disabled></button>
+          <button class="circle-btn" id="btnEditorRedo" aria-label="重做" disabled></button>
+          <button class="circle-btn" id="btnEditorShare" aria-label="分享"></button>
+          <button class="circle-btn" id="btnEditorMore" aria-label="更多操作"></button>
+        </div>
+      </header>
+      <div class="editor-info-bar">
+        <span id="editorTime"></span>
+        <span>|</span>
+        <span id="editorWordCount">0字</span>
+        <span>|</span>
+        <button class="editor-folder-link" id="btnEditorFolderPick" aria-label="切换文件夹">
+          <span id="editorFolderName">默认</span>
+        </button>
+      </div>
+      <div class="editor-body-wrap">
+        <input type="text" class="editor-title-input" id="editorTitle" placeholder="标题（同步为 .md 文件名）" autocomplete="off">
+        <textarea class="editor-textarea" id="editorBody" placeholder="开始记录纯文本 Markdown（#、**、>、- 原样显示）…"></textarea>
+      </div>
+    </section>
+
+    <!-- 5. 设置页 -->
+    <section class="view view-settings hidden" id="viewSettings">
+      <header class="topbar">
+        <div class="topbar-left">
+          <button class="circle-btn" id="btnCloseSettings" aria-label="返回"></button>
+          <span class="topbar-title">设置</span>
+        </div>
+        <div class="topbar-right"></div>
+      </header>
+      <div class="settings-scroll">
+        <div class="settings-group-title">外观主题</div>
+        <div class="settings-card">
+          <div class="segmented" id="themeSegmented">
+            <button class="seg-btn" data-theme-opt="system">跟随系统</button>
+            <button class="seg-btn" data-theme-opt="dark">深色</button>
+            <button class="seg-btn" data-theme-opt="light">浅色</button>
+          </div>
+        </div>
+
+        <div class="settings-group-title">编辑页字号（实时预览）</div>
+        <div class="settings-card">
+          <div class="font-preview-box">
+            <div class="font-preview-title" id="fontPreviewTitle">示例标题：MD便签</div>
+            <div class="font-preview-body" id="fontPreviewBody"># 极简纯文本
+**加粗符号** 与 > 引用原样显示，仅影响编辑页。</div>
+          </div>
+          <div class="slider-row">
+            <div class="slider-head"><span>标题字号</span><strong id="titleSizeVal">24px</strong></div>
+            <input type="range" id="rangeTitleSize" min="18" max="34" step="1" value="24">
+          </div>
+          <div class="slider-row">
+            <div class="slider-head"><span>正文字号</span><strong id="bodySizeVal">16px</strong></div>
+            <input type="range" id="rangeBodySize" min="13" max="24" step="1" value="16">
+          </div>
+        </div>
+
+        <div class="settings-group-title">私密锁（同手机解锁）</div>
+        <div class="settings-card">
+          <div class="settings-row">
+            <div class="settings-row-label">
+              <strong>指纹 / 面容解锁</strong>
+              <span>进入私密区优先唤起系统生物识别</span>
+            </div>
+            <button class="toggle on" id="toggleBiometric" role="switch" aria-checked="true" aria-label="指纹面容解锁"></button>
+          </div>
+          <button class="settings-row" id="btnSetupOrChangePattern">
+            <div class="settings-row-label">
+              <strong id="patternRowTitle">设置 9 点手势密码</strong>
+              <span id="patternRowDesc">未设置，首次进入私密区时引导创建</span>
+            </div>
+            <span class="tree-chevron" id="chevPattern"></span>
+          </button>
+        </div>
+
+        <div class="settings-group-title">存储与扫描</div>
+        <div class="settings-card">
+          <div class="settings-row">
+            <div class="settings-row-label">
+              <strong>本地根目录</strong>
+              <span id="rootPathText">Documents/MarkdownNotes/</span>
+            </div>
+            <button class="mini-pill-btn" id="btnCopyRootPath">复制</button>
+          </div>
+          <div class="settings-row hidden" id="storagePermRow">
+            <div class="settings-row-label">
+              <strong>所有文件访问权限</strong>
+              <span id="storagePermDesc">授权后直接读写公共目录 Documents/MarkdownNotes/</span>
+            </div>
+            <button class="mini-pill-btn active" id="btnRequestStoragePerm">去授权</button>
+          </div>
+          <button class="settings-row" id="btnSettingsScan">
+            <div class="settings-row-label">
+              <strong>扫描外部 .md 导入</strong>
+              <span>自选范围检索并移动到笔记目录</span>
+            </div>
+            <span class="tree-chevron" id="chevScan"></span>
+          </button>
+        </div>
+
+        <div class="settings-group-title">换机与全量备份（方案 B）</div>
+        <div class="settings-card">
+          <button class="settings-row" id="btnExportMdPack">
+            <div class="settings-row-label">
+              <strong>一键打包导出 .mdpack</strong>
+              <span>含全部 .md、多层目录、私密区、回收站与配色配置</span>
+            </div>
+            <span class="tree-chevron" id="chevExport"></span>
+          </button>
+          <button class="settings-row" id="btnImportMdPack">
+            <div class="settings-row-label">
+              <strong>导入 .mdpack 恢复数据</strong>
+              <span>支持完全覆盖恢复或合并导入防覆盖</span>
+            </div>
+            <span class="tree-chevron" id="chevImport"></span>
+          </button>
+        </div>
+
+        <div class="settings-group-title">关于与更新</div>
+        <div class="settings-card">
+          <button class="settings-row" id="btnCheckUpdate">
+            <div class="settings-row-label">
+              <strong>检查版本更新</strong>
+              <span id="versionLabel">当前版本 v1.0.0（预览版模拟环境）</span>
+            </div>
+            <span class="tree-chevron" id="chevUpdate"></span>
+          </button>
+          <button class="settings-row" id="btnResetDemo">
+            <div class="settings-row-label">
+              <strong style="color:var(--danger)">重置预览示例数据</strong>
+              <span>恢复默认演示笔记与文件夹</span>
+            </div>
+          </button>
+        </div>
+      </div>
+    </section>
+
+    <!-- 隐藏文件选择器：真实导入 .md / 目录 / .mdpack -->
+    <input type="file" id="hiddenMdFileInput" accept=".md,.txt,.markdown" multiple class="hidden">
+    <input type="file" id="hiddenDirInput" webkitdirectory directory multiple class="hidden">
+    <input type="file" id="hiddenPackFileInput" accept=".mdpack,.json" class="hidden">
+
+    <!-- 顶部 ⋮ 菜单浮层 -->
+    <div class="popover-backdrop hidden" id="popoverBackdrop">
+      <div class="popover-menu" id="popoverMenu"></div>
+    </div>
+
+    <!-- 通用底部抽屉 / 弹窗层 -->
+    <div class="modal-backdrop hidden" id="modalBackdrop"></div>
+
+    <!-- 左右边缘侧滑返回指示条 -->
+    <div class="edge-back-indicator left" id="edgeBackLeft" aria-hidden="true"></div>
+    <div class="edge-back-indicator right" id="edgeBackRight" aria-hidden="true"></div>
+
+    <!-- Toast -->
+    <div class="toast" id="toast" role="status" aria-live="polite"></div>
+  </div>
+
+  <script>
+    const APP_VERSION = '1.0.0';
+    const APP_VERSION_CODE = 1;
+  </script>
+  <script src="js/data.js"></script>
+  <script src="js/fs-bridge.js"></script>
+  <script src="js/app.js"></script>
+</body>
+</html>

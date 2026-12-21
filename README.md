@@ -1,0 +1,32 @@
+# MD便签
+
+极简离线本地 Markdown 便签安卓 APP（仿 OPPO 便签交互，零外部 CDN，断网秒开），支持真实 `.md` 目录映射、多层分组树、9 点手势 + 指纹私密锁、批量转图片/文件分享、`.mdpack` 微信换机迁移与免翻墙自动检测更新。
+
+## 在哪儿看 / 直接下载
+
+- **网页版在线体验（手机/电脑浏览器直接打开，无需安装）**：
+  - https://larxgupaexvhjo4-spec.github.io/md-notes/www/
+  - 备用（CDN 加速）：https://cdn.jsdelivr.net/gh/larxgupaexvhjo4-spec/md-notes@main/www/index.html
+- **安卓 APK 下载页（GitHub Release）**：
+  - https://github.com/larxgupaexvhjo4-spec/md-notes/releases/latest
+- **国内免梯子直连下载 APK（v1.0.0）**：
+  - https://hk.gh-proxy.org/https://github.com/larxgupaexvhjo4-spec/md-notes/releases/download/v1.0.0/MdNotes-v1.0.0.apk
+  - https://gh-proxy.org/https://github.com/larxgupaexvhjo4-spec/md-notes/releases/download/v1.0.0/MdNotes-v1.0.0.apk
+  - https://gh-proxy.com/https://github.com/larxgupaexvhjo4-spec/md-notes/releases/download/v1.0.0/MdNotes-v1.0.0.apk
+  - https://ghproxy.net/https://github.com/larxgupaexvhjo4-spec/md-notes/releases/download/v1.0.0/MdNotes-v1.0.0.apk
+
+## 核心特性
+
+- **仿 OPPO 便签视觉**：纯黑深色（默认）/ 极浅灰白 / 跟随系统三主题 + 暖黄 `#F5A623`；首页去掉多余「便签」大标题，放大可左右滑动的文件夹胶囊。
+- **极简纯文本编辑**：无底部工具栏、不渲染富文本隐藏符号；支持撤销/重做、信息栏点夹快移、每字防抖 + 生命周期强存、查看文件路径一键复制。
+- **多层树形分组**：12 色 × 21 图标自定义；「管理」模式支持置顶/编辑/移动及「取消」回滚；长按自由拖动排序/拖入嵌套/回根目录；向下展开显示子文件夹与便签标题。
+- **批量分享（无下载）**：顶栏一键进入批量编辑或批量分享（右侧顺序：`全选 · 取消 · 完成`）；支持每篇独立图片 / 合并长图 / `.md` 原文件 / 纯文本直连分享至微信等其他 App。
+- **隐私与换机**：3×3 九宫格手势密码 + 系统指纹/面容锁（切后台 30 秒自动锁定）；30 天回收站自动清理；自由浏览手机目录扫描导入 `.md`；`.mdpack` 单文件全量打包微信换机迁移。
+- **手势与更新**：屏幕左右边缘侧滑返回上一步（带暖黄指示条）；固定签名 Release APK，后续覆盖升级不丢本地数据，应用内多镜像免翻墙自动检测更新。
+
+## 目录结构
+
+- `www/`：纯原生 HTML/CSS/JS 单页离线应用（零外部 CDN）
+- `android/app/src/main/java/com/youhu/mdnotes/`：4 个原生插件（`LocalMdFilePlugin`、`AppLockPlugin`、`MigrationPackPlugin`、`ApkUpdaterPlugin`）
+- `version.json`：自动更新版本清单
+- `.github/workflows/android-apk.yml`：GitHub Actions 自动打包并发布固定签名 Release APK

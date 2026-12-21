@@ -1,0 +1,1126 @@
+/* MD便签 — 数据持久化与原生桥接层（预览环境用 localStorage 模拟真实 .md 目录与 .mdnotes_meta.json） */
+(function (global) {
+  'use strict';
+
+  const STORAGE_KEY = 'mdnotes_vfs_v1';
+  const TRASH_TTL_MS = 30 * 24 * 60 * 60 * 1000;
+
+  const ILLEGAL_CHAR_MAP = {
+    '/': '／',
+    '\\': '＼',
+    ':': '：',
+    '*': '＊',
+    '?': '？',
+    '"': '＂',
+    '<': '＜',
+    '>': '＞',
+    '|': '｜'
+  };
+
+  let state = null;
+
+  function hasNative(pluginName) {
+    return !!(global.Capacitor && global.Capacitor.Plugins && global.Capacitor.Plugins[pluginName]);
+  }
+
+  function nativePlugin(name) {
+    return hasNative(name) ? global.Capacitor.Plugins[name] : null;
+  }
+
+  function getDiskRelPath(zone, folderPath, filename) {
+    if (zone === 'private') return `.private/${filename}`;
+    if (zone === 'trash') return `.trash/${filename}`;
+    return folderPath ? `${folderPath}/${filename}` : filename;
+  }
+
+  function syncMetaToDisk() {
+    const p = nativePlugin('LocalMdFile');
+    if (!p || !state || !state.meta) return;
+    p.writeMeta({ metaJson: JSON.stringify(state.meta, null, 2) }).catch(err => {
+      console.warn('[MdBridge] writeMeta failed:', err);
+    });
+  }
+
+  function syncWriteNoteToDisk(note, oldDiskRel = null) {
+    const p = nativePlugin('LocalMdFile');
+    if (!p || !note) return;
+    const newRel = getDiskRelPath(note.zone || 'normal', note.folderPath || '', note.filename);
+    if (oldDiskRel && oldDiskRel !== newRel) {
+      p.moveFile({ oldRelPath: oldDiskRel, newRelPath: newRel })
+        .then(() => p.writeNoteFile({ relPath: newRel, content: note.content || '' }))
+        .catch(err => console.warn('[MdBridge] move/write failed:', err));
+    } else {
+      p.writeNoteFile({ relPath: newRel, content: note.content || '' })
+        .catch(err => console.warn('[MdBridge] writeNoteFile failed:', err));
+    }
+  }
+
+  function syncMoveNoteToDisk(oldRel, newRel) {
+    const p = nativePlugin('LocalMdFile');
+    if (!p || !oldRel || !newRel || oldRel === newRel) return;
+    p.moveFile({ oldRelPath: oldRel, newRelPath: newRel }).catch(err => {
+      console.warn('[MdBridge] moveFile failed:', err);
+    });
+  }
+
+  function syncDeleteFileFromDisk(relPath) {
+    const p = nativePlugin('LocalMdFile');
+    if (!p || !relPath) return;
+    p.deleteFile({ relPath }).catch(err => console.warn('[MdBridge] deleteFile failed:', err));
+  }
+
+  async function hydrateNative() {
+    const p = nativePlugin('LocalMdFile');
+    if (!p) return { native: false };
+    try {
+      const res = await p.loadAllFromDisk();
+      if (!res || !res.ok) return { native: true, granted: false };
+
+      let diskMeta = null;
+      if (res.metaJson && res.metaJson.trim()) {
+        try { diskMeta = JSON.parse(res.metaJson); } catch (_) { diskMeta = null; }
+      }
+
+      const diskFolders = Array.isArray(res.folders) ? res.folders : [];
+      const diskNotes = Array.isArray(res.notes) ? res.notes : [];
+
+      if (!diskFolders.length && !diskNotes.length && !diskMeta) {
+        // 首次安装打开真机 APP：将欢迎示例写入真实 .md 文件，方便立即体验
+        const seed = global.MdData.createSeedState();
+        seed.meta.settings.rootPath = res.rootPath || 'Documents/MarkdownNotes/';
+        state = seed;
+        persist();
+        for (const f of seed.folders) {
+          p.createDir({ relPath: f.path }).catch(() => {});
+        }
+        for (const n of seed.notes) {
+          syncWriteNoteToDisk(n);
+        }
+        syncMetaToDisk();
+      } else {
+        state = {
+          folders: diskFolders,
+          notes: diskNotes,
+          meta: Object.assign(
+            {
+              pinnedNotes: [],
+              pinnedFolders: [],
+              folderOrder: [],
+              folderMeta: {},
+              trashMeta: {},
+              settings: {}
+            },
+            diskMeta || {}
+          ),
+          mockExternalFiles: [],
+          mockPhoneTree: { '': { folders: [], files: [] } }
+        };
+        state.meta.settings = Object.assign(
+          {
+            theme: 'dark',
+            viewMode: 'grid',
+            sortBy: 'updatedAt',
+            titleFontSize: 24,
+            bodyFontSize: 16,
+            biometricEnabled: true,
+            patternHash: null,
+            rootPath: res.rootPath || 'Documents/MarkdownNotes/'
+          },
+          state.meta.settings || {}
+        );
+        state.meta.settings.rootPath = res.rootPath || state.meta.settings.rootPath;
+        persist();
+      }
+      cleanupExpiredTrash();
+      return { native: true, granted: !!res.granted, rootPath: res.rootPath };
+    } catch (err) {
+      console.warn('[MdBridge] hydrateNative failed:', err);
+      return { native: true, granted: false };
+    }
+  }
+
+  async function checkStoragePermission() {
+    const p = nativePlugin('LocalMdFile');
+    if (!p) return { granted: true, native: false };
+    return await p.checkStoragePermission();
+  }
+
+  async function requestStoragePermission() {
+    const p = nativePlugin('LocalMdFile');
+    if (!p) return { granted: true };
+    return await p.requestStoragePermission();
+  }
+
+  function pad2(n) {
+    return String(n).padStart(2, '0');
+  }
+
+  function makeTimestampStr(d = new Date()) {
+    return (
+      d.getFullYear() +
+      pad2(d.getMonth() + 1) +
+      pad2(d.getDate()) +
+      '_' +
+      pad2(d.getHours()) +
+      pad2(d.getMinutes()) +
+      pad2(d.getSeconds())
+    );
+  }
+
+  function makeDateCompact(d = new Date()) {
+    return d.getFullYear() + pad2(d.getMonth() + 1) + pad2(d.getDate());
+  }
+
+  function makeUntitledName() {
+    return '未命名_' + makeTimestampStr(new Date());
+  }
+
+  // 文件名非法字符静默替换（严禁导致保存失败）
+  function sanitizeFileName(rawTitle) {
+    if (!rawTitle) return '';
+    return rawTitle
+      .trim()
+      .replace(/[\/\\:*?"<>|]/g, ch => ILLEGAL_CHAR_MAP[ch] || '_')
+      .replace(/\s+/g, ' ')
+      .slice(0, 80);
+  }
+
+  function getRelPath(folderPath, filename) {
+    return folderPath ? `${folderPath}/${filename}` : filename;
+  }
+
+  function getParentPath(folderPath) {
+    if (!folderPath) return '';
+    const idx = folderPath.lastIndexOf('/');
+    return idx === -1 ? '' : folderPath.slice(0, idx);
+  }
+
+  function getBaseName(folderPath) {
+    if (!folderPath) return '默认';
+    const idx = folderPath.lastIndexOf('/');
+    return idx === -1 ? folderPath : folderPath.slice(idx + 1);
+  }
+
+  // 轻量确定性哈希（用于 9 点手势密码本地存储，Step 3 可升级 Android Keystore）
+  function hashPattern(patternArr) {
+    const str = 'mdnotes_p9_' + patternArr.join('-');
+    let h1 = 0xdeadbeef ^ str.length;
+    let h2 = 0x41c6ce57 ^ str.length;
+    for (let i = 0; i < str.length; i++) {
+      const ch = str.charCodeAt(i);
+      h1 = Math.imul(h1 ^ ch, 2654435761);
+      h2 = Math.imul(h2 ^ ch, 1597334677);
+    }
+    h1 = Math.imul(h1 ^ (h1 >>> 16), 2246822507) ^ Math.imul(h2 ^ (h2 >>> 13), 3266489909);
+    h2 = Math.imul(h2 ^ (h2 >>> 16), 2246822507) ^ Math.imul(h1 ^ (h1 >>> 13), 3266489909);
+    return (4294967296 * (2097151 & h2) + (h1 >>> 0)).toString(16);
+  }
+
+  function persist() {
+    try {
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
+    } catch (err) {
+      console.warn('[MdBridge] persist failed:', err);
+    }
+  }
+
+  function ensureFolderChain(folderPath) {
+    if (!folderPath) return;
+    const parts = folderPath.split('/').filter(Boolean);
+    let cur = '';
+    for (const part of parts) {
+      cur = cur ? `${cur}/${part}` : part;
+      if (!state.folders.some(f => f.path === cur)) {
+        state.folders.push({ path: cur, createdAt: Date.now() });
+        if (!state.meta.folderMeta[cur]) {
+          state.meta.folderMeta[cur] = { color: '#F5A623', icon: 'notebook' };
+        }
+      }
+    }
+  }
+
+  function cleanupExpiredTrash() {
+    const now = Date.now();
+    const keep = [];
+    let changed = false;
+    for (const n of state.notes) {
+      if (n.zone === 'trash') {
+        const tm = state.meta.trashMeta[n.id];
+        if (tm && now - tm.deletedAt > TRASH_TTL_MS) {
+          delete state.meta.trashMeta[n.id];
+          changed = true;
+          continue;
+        }
+      }
+      keep.push(n);
+    }
+    if (changed) {
+      state.notes = keep;
+      persist();
+    }
+  }
+
+  function init() {
+    try {
+      const raw = localStorage.getItem(STORAGE_KEY);
+      if (raw) {
+        state = JSON.parse(raw);
+      }
+    } catch (e) {
+      state = null;
+    }
+    if (!state || !Array.isArray(state.notes) || !Array.isArray(state.folders) || !state.meta) {
+      state = global.MdData.createSeedState();
+      persist();
+    }
+    // 补全缺失配置项（兼容老版本缓存）
+    state.meta.pinnedNotes = Array.isArray(state.meta.pinnedNotes) ? state.meta.pinnedNotes : [];
+    state.meta.pinnedFolders = Array.isArray(state.meta.pinnedFolders) ? state.meta.pinnedFolders : [];
+    state.meta.folderOrder = Array.isArray(state.meta.folderOrder) ? state.meta.folderOrder : [];
+    state.meta.folderMeta = state.meta.folderMeta || {};
+    state.meta.trashMeta = state.meta.trashMeta || {};
+    state.meta.settings = Object.assign(
+      {
+        theme: 'dark',
+        viewMode: 'grid',
+        sortBy: 'updatedAt',
+        titleFontSize: 24,
+        bodyFontSize: 16,
+        biometricEnabled: true,
+        patternHash: null,
+        rootPath: 'Documents/MarkdownNotes/'
+      },
+      state.meta.settings || {}
+    );
+    state.mockExternalFiles = Array.isArray(state.mockExternalFiles) ? state.mockExternalFiles : [];
+    if (!state.mockPhoneTree) {
+      state.mockPhoneTree = global.MdData.createSeedState().mockPhoneTree;
+    }
+    cleanupExpiredTrash();
+    return state;
+  }
+
+  function resetDemo() {
+    state = global.MdData.createSeedState();
+    persist();
+    return state;
+  }
+
+  function getState() {
+    return state;
+  }
+
+  function getSnapshot() {
+    return JSON.parse(JSON.stringify(state));
+  }
+
+  function restoreSnapshot(snap) {
+    if (!snap || !Array.isArray(snap.notes) || !Array.isArray(snap.folders)) return false;
+    state = JSON.parse(JSON.stringify(snap));
+    persist();
+    return true;
+  }
+
+  function getSettings() {
+    return state.meta.settings;
+  }
+
+  function updateSettings(patch) {
+    Object.assign(state.meta.settings, patch);
+    persist();
+    syncMetaToDisk();
+    return state.meta.settings;
+  }
+
+  function getFolderMeta(folderPath) {
+    return state.meta.folderMeta[folderPath] || { color: '#F5A623', icon: 'notebook' };
+  }
+
+  function isFolderPinned(folderPath) {
+    return state.meta.pinnedFolders.includes(folderPath);
+  }
+
+  function isNotePinned(note) {
+    if (note.zone !== 'normal') return false;
+    return state.meta.pinnedNotes.includes(getRelPath(note.folderPath, note.filename));
+  }
+
+  function setNotePinned(noteId, pinned) {
+    const note = state.notes.find(n => n.id === noteId);
+    if (!note || note.zone !== 'normal') return false;
+    const rel = getRelPath(note.folderPath, note.filename);
+    const idx = state.meta.pinnedNotes.indexOf(rel);
+    if (pinned && idx === -1) state.meta.pinnedNotes.push(rel);
+    if (!pinned && idx !== -1) state.meta.pinnedNotes.splice(idx, 1);
+    persist();
+    syncMetaToDisk();
+    return true;
+  }
+
+  function setFolderPinned(folderPath, pinned) {
+    const idx = state.meta.pinnedFolders.indexOf(folderPath);
+    if (pinned && idx === -1) state.meta.pinnedFolders.push(folderPath);
+    if (!pinned && idx !== -1) state.meta.pinnedFolders.splice(idx, 1);
+    persist();
+    syncMetaToDisk();
+    return true;
+  }
+
+  // 重名保护：目标文件夹下冲突自动追加 (1), (2)...
+  function resolveUniqueFileName(folderPath, zone, baseName, excludeId) {
+    const clean = sanitizeFileName(baseName) || makeUntitledName();
+    const existing = new Set(
+      state.notes
+        .filter(n => n.id !== excludeId && n.zone === zone && (zone !== 'normal' || n.folderPath === folderPath))
+        .map(n => n.filename.toLowerCase())
+    );
+    let candidate = `${clean}.md`;
+    if (!existing.has(candidate.toLowerCase())) return candidate;
+    let idx = 1;
+    while (existing.has(`${clean}(${idx}).md`.toLowerCase())) {
+      idx++;
+    }
+    return `${clean}(${idx}).md`;
+  }
+
+  function resolveUniqueFolderPath(parentPath, rawName, excludePath) {
+    const clean = sanitizeFileName(rawName) || '新建笔记本';
+    const existing = new Set(
+      state.folders
+        .filter(f => f.path !== excludePath && getParentPath(f.path) === parentPath)
+        .map(f => getBaseName(f.path).toLowerCase())
+    );
+    let name = clean;
+    if (existing.has(name.toLowerCase())) {
+      let i = 1;
+      while (existing.has(`${clean}(${i})`.toLowerCase())) i++;
+      name = `${clean}(${i})`;
+    }
+    return parentPath ? `${parentPath}/${name}` : name;
+  }
+
+  function getDirectSubfolders(parentPath) {
+    const order = state.meta.folderOrder || [];
+    const list = state.folders.filter(f => getParentPath(f.path) === parentPath);
+    list.sort((a, b) => {
+      const pa = isFolderPinned(a.path) ? 1 : 0;
+      const pb = isFolderPinned(b.path) ? 1 : 0;
+      if (pa !== pb) return pb - pa;
+      const ia = order.indexOf(a.path);
+      const ib = order.indexOf(b.path);
+      if (ia !== -1 && ib !== -1) return ia - ib;
+      if (ia !== -1) return -1;
+      if (ib !== -1) return 1;
+      return (b.createdAt || 0) - (a.createdAt || 0);
+    });
+    return list;
+  }
+
+  function getPinnedFolders() {
+    const order = state.meta.folderOrder || [];
+    return state.folders
+      .filter(f => isFolderPinned(f.path))
+      .sort((a, b) => {
+        const ia = order.indexOf(a.path);
+        const ib = order.indexOf(b.path);
+        if (ia !== -1 && ib !== -1) return ia - ib;
+        if (ia !== -1) return -1;
+        if (ib !== -1) return 1;
+        return (b.createdAt || 0) - (a.createdAt || 0);
+      });
+  }
+
+  function countNotesInFolder(folderPath, recursive = true) {
+    return state.notes.filter(n => {
+      if (n.zone !== 'normal') return false;
+      if (!recursive) return n.folderPath === folderPath;
+      if (!folderPath) return true;
+      return n.folderPath === folderPath || n.folderPath.startsWith(folderPath + '/');
+    }).length;
+  }
+
+  function countAllNormalNotes() {
+    return state.notes.filter(n => n.zone === 'normal').length;
+  }
+
+  function countPrivateNotes() {
+    return state.notes.filter(n => n.zone === 'private').length;
+  }
+
+  function countTrashNotes() {
+    return state.notes.filter(n => n.zone === 'trash').length;
+  }
+
+  function sortNotes(list) {
+    const sortBy = state.meta.settings.sortBy || 'updatedAt';
+    return [...list].sort((a, b) => {
+      const pa = isNotePinned(a) ? 1 : 0;
+      const pb = isNotePinned(b) ? 1 : 0;
+      if (pa !== pb) return pb - pa;
+      if (sortBy === 'createdAt') return (b.createdAt || 0) - (a.createdAt || 0);
+      return (b.updatedAt || 0) - (a.updatedAt || 0);
+    });
+  }
+
+  function getNotesForView(viewScope) {
+    // viewScope: { type: 'folder', path } | { type: 'all' } | { type: 'private' } | { type: 'trash' }
+    if (viewScope.type === 'all') {
+      return sortNotes(state.notes.filter(n => n.zone === 'normal'));
+    }
+    if (viewScope.type === 'private') {
+      return sortNotes(state.notes.filter(n => n.zone === 'private'));
+    }
+    if (viewScope.type === 'trash') {
+      return [...state.notes]
+        .filter(n => n.zone === 'trash')
+        .sort((a, b) => {
+          const da = (state.meta.trashMeta[a.id] && state.meta.trashMeta[a.id].deletedAt) || a.updatedAt;
+          const db = (state.meta.trashMeta[b.id] && state.meta.trashMeta[b.id].deletedAt) || b.updatedAt;
+          return db - da;
+        });
+    }
+    return sortNotes(state.notes.filter(n => n.zone === 'normal' && n.folderPath === (viewScope.path || '')));
+  }
+
+  function getNoteById(noteId) {
+    return state.notes.find(n => n.id === noteId) || null;
+  }
+
+  function getDisplayPath(note) {
+    const root = state.meta.settings.rootPath || 'Documents/MarkdownNotes/';
+    if (note.zone === 'private') return `${root}.private/${note.filename}`;
+    if (note.zone === 'trash') return `${root}.trash/${note.filename}`;
+    return `${root}${getRelPath(note.folderPath, note.filename)}`;
+  }
+
+  function createDraftNote(folderPath, zone = 'normal') {
+    const now = Date.now();
+    return {
+      id: 'n_' + now + '_' + Math.random().toString(36).slice(2, 6),
+      folderPath: zone === 'normal' ? (folderPath || '') : '',
+      title: '',
+      filename: '',
+      content: '',
+      createdAt: now,
+      updatedAt: now,
+      zone,
+      isDraft: true
+    };
+  }
+
+  // 自动保存（支持新建草稿转正、空稿丢弃、标题即文件名、重名追加(1)、同步更新置顶键名）
+  function saveNote(noteObj) {
+    const titleTrim = (noteObj.title || '').trim();
+    const contentRaw = noteObj.content || '';
+    const isEmpty = titleTrim === '' && contentRaw.trim() === '';
+    const existingIdx = state.notes.findIndex(n => n.id === noteObj.id);
+
+    if (isEmpty) {
+      if (existingIdx !== -1) {
+        const old = state.notes[existingIdx];
+        const oldRel = getRelPath(old.folderPath, old.filename);
+        const oldDiskRel = getDiskRelPath(old.zone, old.folderPath, old.filename);
+        state.meta.pinnedNotes = state.meta.pinnedNotes.filter(p => p !== oldRel);
+        state.notes.splice(existingIdx, 1);
+        persist();
+        syncDeleteFileFromDisk(oldDiskRel);
+        syncMetaToDisk();
+      }
+      return { discarded: true };
+    }
+
+    const baseName = sanitizeFileName(titleTrim) || makeUntitledName();
+    const newFilename = resolveUniqueFileName(noteObj.folderPath || '', noteObj.zone || 'normal', baseName, noteObj.id);
+    const now = Date.now();
+
+    if (existingIdx === -1) {
+      const saved = {
+        id: noteObj.id,
+        folderPath: noteObj.zone === 'normal' ? (noteObj.folderPath || '') : '',
+        title: titleTrim,
+        filename: newFilename,
+        content: contentRaw,
+        createdAt: noteObj.createdAt || now,
+        updatedAt: now,
+        zone: noteObj.zone || 'normal'
+      };
+      state.notes.push(saved);
+      persist();
+      syncWriteNoteToDisk(saved, null);
+      return { saved, discarded: false };
+    }
+
+    const old = state.notes[existingIdx];
+    const oldRel = getRelPath(old.folderPath, old.filename);
+    const oldDiskRel = getDiskRelPath(old.zone, old.folderPath, old.filename);
+    const newRel = getRelPath(old.folderPath, newFilename);
+    let metaChanged = false;
+    if (old.zone === 'normal' && oldRel !== newRel) {
+      const pIdx = state.meta.pinnedNotes.indexOf(oldRel);
+      if (pIdx !== -1) {
+        state.meta.pinnedNotes[pIdx] = newRel;
+        metaChanged = true;
+      }
+    }
+
+    old.title = titleTrim;
+    old.filename = newFilename;
+    old.content = contentRaw;
+    old.updatedAt = now;
+    persist();
+    syncWriteNoteToDisk(old, oldDiskRel);
+    if (metaChanged) syncMetaToDisk();
+    return { saved: old, discarded: false };
+  }
+
+  function moveNoteToFolder(noteId, targetFolderPath) {
+    const note = state.notes.find(n => n.id === noteId);
+    if (!note) return null;
+    if (note.zone === 'normal' && note.folderPath === targetFolderPath) return note;
+
+    const oldRel = getRelPath(note.folderPath, note.filename);
+    const wasPinned = note.zone === 'normal' && state.meta.pinnedNotes.includes(oldRel);
+    if (wasPinned) {
+      state.meta.pinnedNotes = state.meta.pinnedNotes.filter(p => p !== oldRel);
+    }
+
+    if (note.zone === 'trash') {
+      delete state.meta.trashMeta[note.id];
+    }
+
+    const oldDiskRel = getDiskRelPath(note.zone, note.folderPath, note.filename);
+    ensureFolderChain(targetFolderPath);
+    const baseName = note.filename.replace(/\.md$/i, '') || sanitizeFileName(note.title) || makeUntitledName();
+    note.zone = 'normal';
+    note.folderPath = targetFolderPath || '';
+    note.filename = resolveUniqueFileName(note.folderPath, 'normal', baseName, note.id);
+    note.updatedAt = Date.now();
+
+    if (wasPinned) {
+      state.meta.pinnedNotes.push(getRelPath(note.folderPath, note.filename));
+    }
+    persist();
+    syncMoveNoteToDisk(oldDiskRel, getDiskRelPath('normal', note.folderPath, note.filename));
+    syncMetaToDisk();
+    return note;
+  }
+
+  function moveNoteToPrivate(noteId) {
+    const note = state.notes.find(n => n.id === noteId);
+    if (!note || note.zone === 'private') return note;
+    const oldDiskRel = getDiskRelPath(note.zone, note.folderPath, note.filename);
+    if (note.zone === 'normal') {
+      const oldRel = getRelPath(note.folderPath, note.filename);
+      state.meta.pinnedNotes = state.meta.pinnedNotes.filter(p => p !== oldRel);
+    }
+    if (note.zone === 'trash') delete state.meta.trashMeta[note.id];
+    const baseName = note.filename.replace(/\.md$/i, '') || sanitizeFileName(note.title) || makeUntitledName();
+    note.zone = 'private';
+    note.folderPath = '';
+    note.filename = resolveUniqueFileName('', 'private', baseName, note.id);
+    note.updatedAt = Date.now();
+    persist();
+    syncMoveNoteToDisk(oldDiskRel, getDiskRelPath('private', '', note.filename));
+    syncMetaToDisk();
+    return note;
+  }
+
+  function moveNoteToTrash(noteId) {
+    const note = state.notes.find(n => n.id === noteId);
+    if (!note || note.zone === 'trash') return note;
+    const oldDiskRel = getDiskRelPath(note.zone, note.folderPath, note.filename);
+    const origFolderPath = note.zone === 'normal' ? note.folderPath : '';
+    if (note.zone === 'normal') {
+      const oldRel = getRelPath(note.folderPath, note.filename);
+      state.meta.pinnedNotes = state.meta.pinnedNotes.filter(p => p !== oldRel);
+    }
+    const baseName = note.filename.replace(/\.md$/i, '') || sanitizeFileName(note.title) || makeUntitledName();
+    note.zone = 'trash';
+    note.filename = resolveUniqueFileName('', 'trash', baseName, note.id);
+    state.meta.trashMeta[note.id] = { origFolderPath, deletedAt: Date.now() };
+    persist();
+    syncMoveNoteToDisk(oldDiskRel, getDiskRelPath('trash', '', note.filename));
+    syncMetaToDisk();
+    return note;
+  }
+
+  function restoreNoteFromTrash(noteId) {
+    const note = state.notes.find(n => n.id === noteId && n.zone === 'trash');
+    if (!note) return null;
+    const tm = state.meta.trashMeta[note.id];
+    const targetFolder = tm ? tm.origFolderPath || '' : '';
+    return moveNoteToFolder(noteId, targetFolder);
+  }
+
+  function deleteNotePermanently(noteId) {
+    const note = state.notes.find(n => n.id === noteId);
+    if (note) syncDeleteFileFromDisk(getDiskRelPath(note.zone, note.folderPath, note.filename));
+    state.notes = state.notes.filter(n => n.id !== noteId);
+    delete state.meta.trashMeta[noteId];
+    persist();
+    syncMetaToDisk();
+  }
+
+  function emptyTrash() {
+    for (const n of state.notes) {
+      if (n.zone === 'trash') {
+        syncDeleteFileFromDisk(getDiskRelPath('trash', '', n.filename));
+        delete state.meta.trashMeta[n.id];
+      }
+    }
+    state.notes = state.notes.filter(n => n.zone !== 'trash');
+    persist();
+    syncMetaToDisk();
+  }
+
+  // 新建笔记本（文件夹）
+  function createFolder(parentPath, rawName, color, icon) {
+    const newPath = resolveUniqueFolderPath(parentPath || '', rawName, null);
+    state.folders.push({ path: newPath, createdAt: Date.now() });
+    state.meta.folderMeta[newPath] = { color: color || '#F5A623', icon: icon || 'notebook' };
+    state.meta.folderOrder.push(newPath);
+    persist();
+    const p = nativePlugin('LocalMdFile');
+    if (p) p.createDir({ relPath: newPath }).catch(() => {});
+    syncMetaToDisk();
+    return newPath;
+  }
+
+  // 更新文件夹名称/颜色/图标（改名时同步迁移子文件夹、笔记与元数据路径键）
+  function updateFolder(oldPath, rawName, color, icon) {
+    const parent = getParentPath(oldPath);
+    const oldBase = getBaseName(oldPath);
+    const targetPath = sanitizeFileName(rawName) === oldBase
+      ? oldPath
+      : resolveUniqueFolderPath(parent, rawName, oldPath);
+
+    if (targetPath !== oldPath) {
+      rewriteFolderPrefix(oldPath, targetPath);
+      const p = nativePlugin('LocalMdFile');
+      if (p) p.moveDir({ oldRelPath: oldPath, newRelPath: targetPath }).catch(() => {});
+    }
+    state.meta.folderMeta[targetPath] = { color: color || '#F5A623', icon: icon || 'notebook' };
+    persist();
+    syncMetaToDisk();
+    return targetPath;
+  }
+
+  function rewriteFolderPrefix(oldPrefix, newPrefix) {
+    const replacePref = p => {
+      if (p === oldPrefix) return newPrefix;
+      if (p.startsWith(oldPrefix + '/')) return newPrefix + p.slice(oldPrefix.length);
+      return p;
+    };
+
+    state.folders.forEach(f => { f.path = replacePref(f.path); });
+    state.notes.forEach(n => {
+      if (n.zone === 'normal') {
+        n.folderPath = replacePref(n.folderPath);
+      }
+    });
+    // 更新 trashMeta 原路径
+    Object.keys(state.meta.trashMeta).forEach(id => {
+      const tm = state.meta.trashMeta[id];
+      if (tm && tm.origFolderPath) tm.origFolderPath = replacePref(tm.origFolderPath);
+    });
+    // 更新 pinnedFolders / folderOrder
+    state.meta.pinnedFolders = state.meta.pinnedFolders.map(replacePref);
+    state.meta.folderOrder = (state.meta.folderOrder || []).map(replacePref);
+    // 更新 folderMeta
+    const nextFolderMeta = {};
+    Object.keys(state.meta.folderMeta).forEach(k => {
+      nextFolderMeta[replacePref(k)] = state.meta.folderMeta[k];
+    });
+    state.meta.folderMeta = nextFolderMeta;
+    // 更新 pinnedNotes
+    state.meta.pinnedNotes = state.meta.pinnedNotes.map(rel => {
+      if (rel.startsWith(oldPrefix + '/')) return newPrefix + rel.slice(oldPrefix.length);
+      return rel;
+    });
+  }
+
+  // 文件夹互移（防呆：禁止移入自身或其子孙文件夹）
+  function moveFolder(srcPath, destParentPath) {
+    const dest = destParentPath || '';
+    if (srcPath === dest || dest.startsWith(srcPath + '/')) {
+      return { ok: false, reason: '不能将文件夹移入自身或其子文件夹中' };
+    }
+    if (getParentPath(srcPath) === dest) {
+      return { ok: true, path: srcPath };
+    }
+    const baseName = getBaseName(srcPath);
+    const targetPath = resolveUniqueFolderPath(dest, baseName, srcPath);
+    rewriteFolderPrefix(srcPath, targetPath);
+    persist();
+    const p = nativePlugin('LocalMdFile');
+    if (p) p.moveDir({ oldRelPath: srcPath, newRelPath: targetPath }).catch(() => {});
+    syncMetaToDisk();
+    return { ok: true, path: targetPath };
+  }
+
+  // 拖拽重排（支持同级排序与跨层级移到目标之前/之后）
+  function reorderFolder(srcPath, targetPath, position = 'before') {
+    if (!srcPath || !targetPath || srcPath === targetPath || targetPath.startsWith(srcPath + '/')) {
+      return { ok: false, reason: '不能将文件夹移入自身或其子文件夹中' };
+    }
+    const destParent = getParentPath(targetPath);
+    let actualSrc = srcPath;
+    if (getParentPath(srcPath) !== destParent) {
+      const moved = moveFolder(srcPath, destParent);
+      if (!moved.ok) return moved;
+      actualSrc = moved.path;
+    }
+    const siblings = getDirectSubfolders(destParent)
+      .map(f => f.path)
+      .filter(p => p !== actualSrc);
+    const tIdx = siblings.indexOf(targetPath);
+    if (tIdx === -1) {
+      siblings.push(actualSrc);
+    } else {
+      siblings.splice(position === 'after' ? tIdx + 1 : tIdx, 0, actualSrc);
+    }
+    const otherPaths = (state.meta.folderOrder || []).filter(p => !siblings.includes(p));
+    state.meta.folderOrder = [...otherPaths, ...siblings];
+    persist();
+    syncMetaToDisk();
+    return { ok: true, path: actualSrc };
+  }
+
+  // 删除文件夹（内部笔记安全移入回收站）
+  function deleteFolder(folderPath) {
+    const affectedNotes = state.notes.filter(
+      n => n.zone === 'normal' && (n.folderPath === folderPath || n.folderPath.startsWith(folderPath + '/'))
+    );
+    affectedNotes.forEach(n => moveNoteToTrash(n.id));
+    state.folders = state.folders.filter(f => f.path !== folderPath && !f.path.startsWith(folderPath + '/'));
+    state.meta.pinnedFolders = state.meta.pinnedFolders.filter(p => p !== folderPath && !p.startsWith(folderPath + '/'));
+    state.meta.folderOrder = (state.meta.folderOrder || []).filter(p => p !== folderPath && !p.startsWith(folderPath + '/'));
+    Object.keys(state.meta.folderMeta).forEach(k => {
+      if (k === folderPath || k.startsWith(folderPath + '/')) delete state.meta.folderMeta[k];
+    });
+    persist();
+    const p = nativePlugin('LocalMdFile');
+    if (p) p.deleteDir({ relPath: folderPath }).catch(() => {});
+    syncMetaToDisk();
+  }
+
+  // 搜索（首页默认屏蔽私密区与回收站；私密区解锁后仅搜索私密区）
+  function searchNotes(query, scope = 'global') {
+    const q = (query || '').trim().toLowerCase();
+    if (!q) return [];
+    const pool = scope === 'private'
+      ? state.notes.filter(n => n.zone === 'private')
+      : state.notes.filter(n => n.zone === 'normal');
+    return sortNotes(
+      pool.filter(n =>
+        (n.title || '').toLowerCase().includes(q) ||
+        (n.filename || '').toLowerCase().includes(q) ||
+        (n.content || '').toLowerCase().includes(q)
+      )
+    );
+  }
+
+  // 9 点手势密码设置与校验
+  function hasPattern() {
+    return !!state.meta.settings.patternHash;
+  }
+
+  function setPattern(patternArr) {
+    state.meta.settings.patternHash = hashPattern(patternArr);
+    persist();
+    syncMetaToDisk();
+  }
+
+  function verifyPattern(patternArr) {
+    if (!state.meta.settings.patternHash) return false;
+    return hashPattern(patternArr) === state.meta.settings.patternHash;
+  }
+
+  // 指纹/人脸解锁（Android 真机调用 AppLock.authenticate）
+  async function verifyBiometric() {
+    const p = nativePlugin('AppLock');
+    if (p) {
+      return await p.authenticate({ title: '解锁私密便签', subtitle: '验证指纹或系统锁屏密码' });
+    }
+    // 浏览器预览模拟指纹通过
+    return { ok: true, simulated: true };
+  }
+
+  // 扫描外部 .md（Android 真机调用 LocalMdFile.scanExternal）
+  async function scanExternalMd(selectedScopes) {
+    const p = nativePlugin('LocalMdFile');
+    if (p) {
+      const res = await p.scanExternal({ scopes: selectedScopes });
+      return (res && res.files) || [];
+    }
+    const scopes = selectedScopes || [];
+    return state.mockExternalFiles.filter(f => scopes.some(s => f.sourceDir.startsWith(s)));
+  }
+
+  // 扫描手机目录浏览器（Android 真机调用 LocalMdFile.listDirectory）
+  async function listPhoneDirectory(dirPath = '') {
+    const p = nativePlugin('LocalMdFile');
+    if (p) {
+      return await p.listDirectory({ path: dirPath });
+    }
+    const tree = state.mockPhoneTree || {};
+    const node = tree[dirPath] || { folders: [], files: [] };
+    return {
+      path: dirPath,
+      folders: (node.folders || []).map(name => ({
+        name,
+        path: dirPath ? `${dirPath}/${name}` : name,
+        fileCount: countPhoneDirMdRecursive(dirPath ? `${dirPath}/${name}` : name)
+      })),
+      files: [...(node.files || [])]
+    };
+  }
+
+  function countPhoneDirMdRecursive(dirPath) {
+    const tree = state.mockPhoneTree || {};
+    const node = tree[dirPath];
+    if (!node) return 0;
+    let total = (node.files || []).length;
+    (node.folders || []).forEach(sub => {
+      total += countPhoneDirMdRecursive(dirPath ? `${dirPath}/${sub}` : sub);
+    });
+    return total;
+  }
+
+  function importFromPhoneDir(dirPath, fileIds, targetFolderPath) {
+    ensureFolderChain(targetFolderPath);
+    const tree = state.mockPhoneTree || {};
+    const node = tree[dirPath];
+    if (!node) return 0;
+    const idSet = new Set(fileIds);
+    const toImport = (node.files || []).filter(f => idSet.has(f.id));
+    toImport.forEach(item => {
+      const title = item.filename.replace(/\.md$/i, '');
+      const uniqueName = resolveUniqueFileName(targetFolderPath || '', 'normal', title, null);
+      state.notes.push({
+        id: 'n_dir_' + Date.now() + '_' + Math.random().toString(36).slice(2, 6),
+        folderPath: targetFolderPath || '',
+        title,
+        filename: uniqueName,
+        content: item.content,
+        createdAt: item.updatedAt || Date.now(),
+        updatedAt: Date.now(),
+        zone: 'normal'
+      });
+    });
+    node.files = (node.files || []).filter(f => !idSet.has(f.id));
+    // 同步清理快捷扫描列表中同源同名文件
+    const importedNames = new Set(toImport.map(f => f.filename));
+    state.mockExternalFiles = state.mockExternalFiles.filter(f => !importedNames.has(f.filename));
+    persist();
+    return toImport.length;
+  }
+
+  function importMockExternalFiles(fileIds, targetFolderPath) {
+    ensureFolderChain(targetFolderPath);
+    const idSet = new Set(fileIds);
+    const toImport = state.mockExternalFiles.filter(f => idSet.has(f.id));
+    toImport.forEach(item => {
+      const title = item.filename.replace(/\.md$/i, '');
+      const uniqueName = resolveUniqueFileName(targetFolderPath || '', 'normal', title, null);
+      state.notes.push({
+        id: 'n_imp_' + Date.now() + '_' + Math.random().toString(36).slice(2, 6),
+        folderPath: targetFolderPath || '',
+        title,
+        filename: uniqueName,
+        content: item.content,
+        createdAt: item.updatedAt || Date.now(),
+        updatedAt: Date.now(),
+        zone: 'normal'
+      });
+    });
+    // 模拟移动（剪切）语义：从待扫描外部列表移除已移入文件
+    state.mockExternalFiles = state.mockExternalFiles.filter(f => !idSet.has(f.id));
+    persist();
+    return toImport.length;
+  }
+
+  async function importExternalFilesAsync(selectedItems, targetFolderPath, sourceDir) {
+    const p = nativePlugin('LocalMdFile');
+    if (p) {
+      const absPaths = selectedItems.map(item => item.absPath || item.id).filter(Boolean);
+      const res = await p.moveExternalFiles({ absPaths, targetFolderPath: targetFolderPath || '' });
+      const imported = (res && res.imported) || [];
+      imported.forEach(item => {
+        state.notes.push({
+          id: 'n_ext_' + Date.now() + '_' + Math.random().toString(36).slice(2, 6),
+          folderPath: item.folderPath || targetFolderPath || '',
+          title: item.title,
+          filename: item.filename,
+          content: item.content || '',
+          createdAt: item.updatedAt || Date.now(),
+          updatedAt: item.updatedAt || Date.now(),
+          zone: 'normal'
+        });
+      });
+      persist();
+      return imported.length;
+    }
+    const ids = selectedItems.map(i => i.id);
+    return sourceDir !== null ? importFromPhoneDir(sourceDir, ids, targetFolderPath) : importMockExternalFiles(ids, targetFolderPath);
+  }
+
+  function importRawMdFileObjects(fileEntries, targetFolderPath) {
+    ensureFolderChain(targetFolderPath);
+    fileEntries.forEach(entry => {
+      const title = (entry.name || '导入笔记').replace(/\.(md|txt|markdown)$/i, '');
+      const uniqueName = resolveUniqueFileName(targetFolderPath || '', 'normal', title, null);
+      const created = {
+        id: 'n_raw_' + Date.now() + '_' + Math.random().toString(36).slice(2, 6),
+        folderPath: targetFolderPath || '',
+        title,
+        filename: uniqueName,
+        content: entry.content || '',
+        createdAt: Date.now(),
+        updatedAt: Date.now(),
+        zone: 'normal'
+      };
+      state.notes.push(created);
+      syncWriteNoteToDisk(created, null);
+    });
+    persist();
+    return fileEntries.length;
+  }
+
+  // 方案 B：导出/导入 .mdpack 迁移包（Android 真机走原生 ZIP + 微信分享）
+  async function exportMdPackNative() {
+    const p = nativePlugin('MigrationPack');
+    if (p) {
+      return await p.exportAndSharePack();
+    }
+    return exportMdPack();
+  }
+
+  async function importMdPackNative(mode = 'overwrite') {
+    const p = nativePlugin('MigrationPack');
+    if (p) {
+      const res = await p.pickAndImportPack({ mode });
+      if (res && res.ok) {
+        await hydrateNative();
+      }
+      return res;
+    }
+    return { ok: false, useBrowserPicker: true };
+  }
+  function exportMdPack() {
+    const payload = {
+      format: 'mdpack-v1',
+      exportedAt: new Date().toISOString(),
+      app: 'MD便签',
+      version: '1.0.0',
+      data: state
+    };
+    const json = JSON.stringify(payload, null, 2);
+    const filename = `MD便签全量备份_${makeDateCompact(new Date())}.mdpack`;
+    const blob = new Blob([json], { type: 'application/octet-stream' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = filename;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+    return { filename, noteCount: state.notes.length, folderCount: state.folders.length };
+  }
+
+  function importMdPack(rawText, mode = 'overwrite') {
+    const parsed = JSON.parse(rawText);
+    const incoming = parsed && parsed.data ? parsed.data : parsed;
+    if (!incoming || !Array.isArray(incoming.notes) || !Array.isArray(incoming.folders)) {
+      throw new Error('无效的 .mdpack 迁移包文件');
+    }
+    if (mode === 'overwrite') {
+      state = incoming;
+      persist();
+      return { noteCount: state.notes.length, mode };
+    }
+    // 合并导入（防覆盖）
+    incoming.folders.forEach(f => {
+      if (!state.folders.some(ex => ex.path === f.path)) {
+        state.folders.push(f);
+      }
+      if (incoming.meta && incoming.meta.folderMeta && incoming.meta.folderMeta[f.path] && !state.meta.folderMeta[f.path]) {
+        state.meta.folderMeta[f.path] = incoming.meta.folderMeta[f.path];
+      }
+    });
+    let merged = 0;
+    incoming.notes.forEach(n => {
+      const uniqueName = resolveUniqueFileName(n.folderPath || '', n.zone || 'normal', (n.filename || n.title || '导入笔记').replace(/\.md$/i, ''), null);
+      state.notes.push(Object.assign({}, n, {
+        id: 'n_mrg_' + Date.now() + '_' + Math.random().toString(36).slice(2, 6),
+        filename: uniqueName
+      }));
+      merged++;
+    });
+    persist();
+    return { noteCount: merged, mode };
+  }
+
+  global.MdBridge = {
+    init,
+    hydrateNative,
+    checkStoragePermission,
+    requestStoragePermission,
+    resetDemo,
+    getState,
+    getSnapshot,
+    restoreSnapshot,
+    getSettings,
+    updateSettings,
+    getFolderMeta,
+    isFolderPinned,
+    isNotePinned,
+    setNotePinned,
+    setFolderPinned,
+    getParentPath,
+    getBaseName,
+    getRelPath,
+    sanitizeFileName,
+    makeUntitledName,
+    getDirectSubfolders,
+    getPinnedFolders,
+    countNotesInFolder,
+    countAllNormalNotes,
+    countPrivateNotes,
+    countTrashNotes,
+    getNotesForView,
+    getNoteById,
+    getDisplayPath,
+    createDraftNote,
+    saveNote,
+    moveNoteToFolder,
+    moveNoteToPrivate,
+    moveNoteToTrash,
+    restoreNoteFromTrash,
+    deleteNotePermanently,
+    emptyTrash,
+    createFolder,
+    updateFolder,
+    moveFolder,
+    reorderFolder,
+    deleteFolder,
+    searchNotes,
+    hasPattern,
+    setPattern,
+    verifyPattern,
+    verifyBiometric,
+    scanExternalMd,
+    listPhoneDirectory,
+    importFromPhoneDir,
+    importMockExternalFiles,
+    importExternalFilesAsync,
+    importRawMdFileObjects,
+    exportMdPack,
+    exportMdPackNative,
+    importMdPack,
+    importMdPackNative,
+    hasNative,
+    nativePlugin
+  };
+})(window);

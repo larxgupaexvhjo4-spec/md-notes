@@ -1,0 +1,710 @@
+package com.youhu.mdnotes;
+
+import android.Manifest;
+import android.content.Context;
+import android.content.Intent;
+import android.content.pm.PackageManager;
+import android.net.Uri;
+import android.os.Build;
+import android.os.Environment;
+import android.provider.Settings;
+import android.util.Base64;
+import androidx.core.content.ContextCompat;
+import androidx.core.content.FileProvider;
+import com.getcapacitor.JSArray;
+import com.getcapacitor.JSObject;
+import com.getcapacitor.Plugin;
+import com.getcapacitor.PluginCall;
+import com.getcapacitor.PluginMethod;
+import com.getcapacitor.annotation.CapacitorPlugin;
+import java.io.ByteArrayOutputStream;
+import java.io.File;
+import java.io.FileInputStream;
+import java.io.FileOutputStream;
+import java.io.IOException;
+import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.Comparator;
+import java.util.List;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import org.json.JSONException;
+import org.json.JSONObject;
+
+@CapacitorPlugin(name = "LocalMdFile")
+public class LocalMdFilePlugin extends Plugin {
+
+    public static final String ROOT_FOLDER_NAME = "MarkdownNotes";
+    public static final String META_FILE_NAME = ".mdnotes_meta.json";
+    private final ExecutorService executor = Executors.newSingleThreadExecutor();
+
+    public static boolean hasFullStoragePermission(Context ctx) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            return Environment.isExternalStorageManager();
+        }
+        return ContextCompat.checkSelfPermission(ctx, Manifest.permission.WRITE_EXTERNAL_STORAGE)
+            == PackageManager.PERMISSION_GRANTED;
+    }
+
+    public static File getNotesRootDir(Context ctx) {
+        File dir;
+        if (hasFullStoragePermission(ctx)) {
+            dir = new File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOCUMENTS), ROOT_FOLDER_NAME);
+        } else {
+            File base = ctx.getExternalFilesDir(Environment.DIRECTORY_DOCUMENTS);
+            if (base == null) base = ctx.getFilesDir();
+            dir = new File(base, ROOT_FOLDER_NAME);
+        }
+        if (!dir.exists()) {
+            //noinspection ResultOfMethodCallIgnored
+            dir.mkdirs();
+        }
+        return dir;
+    }
+
+    public static String getDisplayRootPath(Context ctx) {
+        if (hasFullStoragePermission(ctx)) {
+            return "Documents/" + ROOT_FOLDER_NAME + "/";
+        }
+        return getNotesRootDir(ctx).getAbsolutePath() + "/";
+    }
+
+    @Override
+    protected void handleOnPause() {
+        super.handleOnPause();
+        notifyListeners("appLifecyclePause", new JSObject());
+    }
+
+    @Override
+    protected void handleOnStop() {
+        super.handleOnStop();
+        notifyListeners("appLifecyclePause", new JSObject());
+    }
+
+    @PluginMethod
+    public void checkStoragePermission(PluginCall call) {
+        Context ctx = getContext();
+        JSObject ret = new JSObject();
+        ret.put("granted", hasFullStoragePermission(ctx));
+        ret.put("sdkInt", Build.VERSION.SDK_INT);
+        ret.put("rootPath", getDisplayRootPath(ctx));
+        call.resolve(ret);
+    }
+
+    @PluginMethod
+    public void requestStoragePermission(PluginCall call) {
+        Context ctx = getContext();
+        if (hasFullStoragePermission(ctx)) {
+            JSObject ret = new JSObject();
+            ret.put("granted", true);
+            call.resolve(ret);
+            return;
+        }
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                Intent intent;
+                try {
+                    intent = new Intent(Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION, Uri.parse("package:" + ctx.getPackageName()));
+                    intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                    ctx.startActivity(intent);
+                } catch (Exception ex) {
+                    intent = new Intent(Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION);
+                    intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                    ctx.startActivity(intent);
+                }
+            } else {
+                Intent intent = new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:" + ctx.getPackageName()));
+                intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                ctx.startActivity(intent);
+            }
+            JSObject ret = new JSObject();
+            ret.put("granted", false);
+            ret.put("openedSettings", true);
+            call.resolve(ret);
+        } catch (Exception ex) {
+            call.reject("打开权限设置失败: " + ex.getMessage());
+        }
+    }
+
+    @PluginMethod
+    public void loadAllFromDisk(PluginCall call) {
+        executor.execute(() -> {
+            try {
+                Context ctx = getContext();
+                File root = getNotesRootDir(ctx);
+                boolean granted = hasFullStoragePermission(ctx);
+
+                JSArray folders = new JSArray();
+                JSArray notes = new JSArray();
+
+                scanNormalTree(root, "", folders, notes);
+                scanSpecialZone(new File(root, ".private"), "private", notes);
+                scanSpecialZone(new File(root, ".trash"), "trash", notes);
+
+                File metaFile = new File(root, META_FILE_NAME);
+                String metaJson = metaFile.exists() ? readTextFile(metaFile) : "";
+
+                JSObject ret = new JSObject();
+                ret.put("ok", true);
+                ret.put("granted", granted);
+                ret.put("rootPath", getDisplayRootPath(ctx));
+                ret.put("folders", folders);
+                ret.put("notes", notes);
+                ret.put("metaJson", metaJson);
+                call.resolve(ret);
+            } catch (Exception ex) {
+                call.reject("读取本地笔记失败: " + ex.getMessage());
+            }
+        });
+    }
+
+    @PluginMethod
+    public void writeNoteFile(PluginCall call) {
+        final String relPath = call.getString("relPath", "");
+        final String content = call.getString("content", "");
+        if (relPath == null || relPath.trim().isEmpty()) {
+            call.reject("relPath 不能为空");
+            return;
+        }
+        executor.execute(() -> {
+            try {
+                File target = resolveSafeChild(getNotesRootDir(getContext()), relPath);
+                writeTextFile(target, content != null ? content : "");
+                JSObject ret = new JSObject();
+                ret.put("ok", true);
+                ret.put("absPath", target.getAbsolutePath());
+                call.resolve(ret);
+            } catch (Exception ex) {
+                call.reject("写入文件失败: " + ex.getMessage());
+            }
+        });
+    }
+
+    @PluginMethod
+    public void deleteFile(PluginCall call) {
+        final String relPath = call.getString("relPath", "");
+        executor.execute(() -> {
+            try {
+                File target = resolveSafeChild(getNotesRootDir(getContext()), relPath);
+                if (target.exists()) {
+                    //noinspection ResultOfMethodCallIgnored
+                    target.delete();
+                }
+                JSObject ret = new JSObject();
+                ret.put("ok", true);
+                call.resolve(ret);
+            } catch (Exception ex) {
+                call.reject("删除文件失败: " + ex.getMessage());
+            }
+        });
+    }
+
+    @PluginMethod
+    public void moveFile(PluginCall call) {
+        final String oldRel = call.getString("oldRelPath", "");
+        final String newRel = call.getString("newRelPath", "");
+        executor.execute(() -> {
+            try {
+                File root = getNotesRootDir(getContext());
+                File src = resolveSafeChild(root, oldRel);
+                File dst = resolveSafeChild(root, newRel);
+                File parent = dst.getParentFile();
+                if (parent != null && !parent.exists()) {
+                    //noinspection ResultOfMethodCallIgnored
+                    parent.mkdirs();
+                }
+                if (src.exists() && !src.getAbsolutePath().equals(dst.getAbsolutePath())) {
+                    if (!src.renameTo(dst)) {
+                        copyFile(src, dst);
+                        //noinspection ResultOfMethodCallIgnored
+                        src.delete();
+                    }
+                }
+                JSObject ret = new JSObject();
+                ret.put("ok", true);
+                call.resolve(ret);
+            } catch (Exception ex) {
+                call.reject("移动文件失败: " + ex.getMessage());
+            }
+        });
+    }
+
+    @PluginMethod
+    public void createDir(PluginCall call) {
+        final String relPath = call.getString("relPath", "");
+        executor.execute(() -> {
+            try {
+                File dir = resolveSafeChild(getNotesRootDir(getContext()), relPath);
+                if (!dir.exists()) {
+                    //noinspection ResultOfMethodCallIgnored
+                    dir.mkdirs();
+                }
+                JSObject ret = new JSObject();
+                ret.put("ok", true);
+                call.resolve(ret);
+            } catch (Exception ex) {
+                call.reject("创建目录失败: " + ex.getMessage());
+            }
+        });
+    }
+
+    @PluginMethod
+    public void moveDir(PluginCall call) {
+        final String oldRel = call.getString("oldRelPath", "");
+        final String newRel = call.getString("newRelPath", "");
+        executor.execute(() -> {
+            try {
+                File root = getNotesRootDir(getContext());
+                File src = resolveSafeChild(root, oldRel);
+                File dst = resolveSafeChild(root, newRel);
+                File parent = dst.getParentFile();
+                if (parent != null && !parent.exists()) {
+                    //noinspection ResultOfMethodCallIgnored
+                    parent.mkdirs();
+                }
+                if (src.exists() && !src.getAbsolutePath().equals(dst.getAbsolutePath())) {
+                    if (!src.renameTo(dst)) {
+                        copyDirectory(src, dst);
+                        deleteRecursive(src);
+                    }
+                }
+                JSObject ret = new JSObject();
+                ret.put("ok", true);
+                call.resolve(ret);
+            } catch (Exception ex) {
+                call.reject("移动目录失败: " + ex.getMessage());
+            }
+        });
+    }
+
+    @PluginMethod
+    public void deleteDir(PluginCall call) {
+        final String relPath = call.getString("relPath", "");
+        executor.execute(() -> {
+            try {
+                File target = resolveSafeChild(getNotesRootDir(getContext()), relPath);
+                if (target.exists()) {
+                    deleteRecursive(target);
+                }
+                JSObject ret = new JSObject();
+                ret.put("ok", true);
+                call.resolve(ret);
+            } catch (Exception ex) {
+                call.reject("删除目录失败: " + ex.getMessage());
+            }
+        });
+    }
+
+    @PluginMethod
+    public void writeMeta(PluginCall call) {
+        final String metaJson = call.getString("metaJson", "{}");
+        executor.execute(() -> {
+            try {
+                File metaFile = new File(getNotesRootDir(getContext()), META_FILE_NAME);
+                writeTextFile(metaFile, metaJson != null ? metaJson : "{}");
+                JSObject ret = new JSObject();
+                ret.put("ok", true);
+                call.resolve(ret);
+            } catch (Exception ex) {
+                call.reject("写入元数据失败: " + ex.getMessage());
+            }
+        });
+    }
+
+    @PluginMethod
+    public void listDirectory(PluginCall call) {
+        final String rel = call.getString("path", "");
+        executor.execute(() -> {
+            try {
+                Context ctx = getContext();
+                File extRoot = Environment.getExternalStorageDirectory();
+                File notesRoot = getNotesRootDir(ctx);
+                String notesCanon = notesRoot.getCanonicalPath();
+                File target = (rel == null || rel.trim().isEmpty()) ? extRoot : resolveSafeChild(extRoot, rel);
+
+                JSArray folders = new JSArray();
+                JSArray files = new JSArray();
+
+                File[] children = target.listFiles();
+                if (children != null) {
+                    Arrays.sort(children, Comparator.comparing(f -> f.getName().toLowerCase()));
+                    for (File f : children) {
+                        String name = f.getName();
+                        if (name.startsWith(".")) continue;
+                        String canon = f.getCanonicalPath();
+                        if (canon.equals(notesCanon) || canon.startsWith(notesCanon + File.separator)) continue;
+                        String childRel = (rel == null || rel.trim().isEmpty()) ? name : rel + "/" + name;
+                        if (f.isDirectory()) {
+                            JSObject obj = new JSObject();
+                            obj.put("name", name);
+                            obj.put("path", childRel);
+                            obj.put("fileCount", countMdQuick(f, notesCanon, 0));
+                            folders.put(obj);
+                        } else if (f.isFile() && isMarkdownFile(name)) {
+                            JSObject obj = new JSObject();
+                            obj.put("id", canon);
+                            obj.put("filename", name);
+                            obj.put("sourceDir", (rel == null || rel.isEmpty()) ? "" : rel + "/");
+                            obj.put("absPath", canon);
+                            obj.put("sizeBytes", f.length());
+                            obj.put("updatedAt", f.lastModified());
+                            files.put(obj);
+                        }
+                    }
+                }
+
+                JSObject ret = new JSObject();
+                ret.put("path", rel != null ? rel : "");
+                ret.put("folders", folders);
+                ret.put("files", files);
+                call.resolve(ret);
+            } catch (Exception ex) {
+                call.reject("读取目录失败: " + ex.getMessage());
+            }
+        });
+    }
+
+    @PluginMethod
+    public void scanExternal(PluginCall call) {
+        final JSArray scopesArr = call.getArray("scopes");
+        executor.execute(() -> {
+            try {
+                Context ctx = getContext();
+                File extRoot = Environment.getExternalStorageDirectory();
+                String notesCanon = getNotesRootDir(ctx).getCanonicalPath();
+                List<String> scopes = new ArrayList<>();
+                if (scopesArr != null) {
+                    for (int i = 0; i < scopesArr.length(); i++) {
+                        try {
+                            String s = scopesArr.getString(i);
+                            if (s != null && !s.trim().isEmpty()) scopes.add(s.trim());
+                        } catch (JSONException ignored) {}
+                    }
+                }
+                if (scopes.isEmpty()) {
+                    scopes.add("Download/");
+                    scopes.add("Documents/");
+                }
+
+                JSArray found = new JSArray();
+                int[] cap = new int[]{0};
+                for (String sc : scopes) {
+                    String clean = sc.replaceAll("^/+|/+$", "");
+                    File dir = resolveSafeChild(extRoot, clean);
+                    if (dir.exists() && dir.isDirectory()) {
+                        scanExternalRecursive(dir, clean, notesCanon, 0, found, cap);
+                    }
+                }
+                JSObject ret = new JSObject();
+                ret.put("files", found);
+                call.resolve(ret);
+            } catch (Exception ex) {
+                call.reject("扫描外部 .md 失败: " + ex.getMessage());
+            }
+        });
+    }
+
+    @PluginMethod
+    public void moveExternalFiles(PluginCall call) {
+        final JSArray pathsArr = call.getArray("absPaths");
+        final String targetFolder = call.getString("targetFolderPath", "");
+        executor.execute(() -> {
+            try {
+                File root = getNotesRootDir(getContext());
+                File destDir = (targetFolder == null || targetFolder.trim().isEmpty())
+                    ? root
+                    : resolveSafeChild(root, targetFolder);
+                if (!destDir.exists()) {
+                    //noinspection ResultOfMethodCallIgnored
+                    destDir.mkdirs();
+                }
+
+                JSArray imported = new JSArray();
+                if (pathsArr != null) {
+                    for (int i = 0; i < pathsArr.length(); i++) {
+                        String abs = null;
+                        try { abs = pathsArr.getString(i); } catch (JSONException ignored) {}
+                        if (abs == null || abs.trim().isEmpty()) continue;
+                        File src = new File(abs);
+                        if (!src.exists() || !src.isFile()) continue;
+
+                        String origName = src.getName();
+                        String uniqueName = makeUniqueFileName(destDir, origName);
+                        File dst = new File(destDir, uniqueName);
+                        String content = readTextFile(src);
+
+                        if (!src.renameTo(dst)) {
+                            copyFile(src, dst);
+                            //noinspection ResultOfMethodCallIgnored
+                            src.delete();
+                        }
+
+                        JSObject obj = new JSObject();
+                        obj.put("filename", uniqueName);
+                        obj.put("title", uniqueName.replaceFirst("(?i)\\.(md|markdown|txt)$", ""));
+                        obj.put("content", content);
+                        obj.put("folderPath", targetFolder != null ? targetFolder : "");
+                        obj.put("updatedAt", dst.lastModified());
+                        imported.put(obj);
+                    }
+                }
+
+                JSObject ret = new JSObject();
+                ret.put("ok", true);
+                ret.put("imported", imported);
+                call.resolve(ret);
+            } catch (Exception ex) {
+                call.reject("移动导入失败: " + ex.getMessage());
+            }
+        });
+    }
+
+    @PluginMethod
+    public void shareFiles(PluginCall call) {
+        final JSArray filesArr = call.getArray("files");
+        final String title = call.getString("title", "分享便签");
+        if (filesArr == null || filesArr.length() == 0) {
+            call.reject("没有可分享的文件");
+            return;
+        }
+        executor.execute(() -> {
+            try {
+                Context ctx = getContext();
+                File shareDir = new File(ctx.getCacheDir(), "shared_exports");
+                if (!shareDir.exists()) {
+                    //noinspection ResultOfMethodCallIgnored
+                    shareDir.mkdirs();
+                } else {
+                    File[] old = shareDir.listFiles();
+                    if (old != null) {
+                        for (File f : old) {
+                            //noinspection ResultOfMethodCallIgnored
+                            f.delete();
+                        }
+                    }
+                }
+
+                ArrayList<Uri> uris = new ArrayList<>();
+                String commonMime = null;
+
+                for (int i = 0; i < filesArr.length(); i++) {
+                    JSONObject item = filesArr.getJSONObject(i);
+                    String rawName = item.optString("name", "note_" + (i + 1) + ".md");
+                    String safeName = rawName.replaceAll("[/\\\\:*?\"<>|]", "_");
+                    String mime = item.optString("mimeType", "application/octet-stream");
+                    String base64 = item.optString("base64", "");
+
+                    byte[] bytes = Base64.decode(base64, Base64.DEFAULT);
+                    File outFile = new File(shareDir, safeName);
+                    try (FileOutputStream fos = new FileOutputStream(outFile)) {
+                        fos.write(bytes);
+                        fos.flush();
+                    }
+                    Uri uri = FileProvider.getUriForFile(ctx, ctx.getPackageName() + ".fileprovider", outFile);
+                    uris.add(uri);
+                    if (commonMime == null) commonMime = mime;
+                    else if (!commonMime.equals(mime)) commonMime = "*/*";
+                }
+
+                final String finalMime = commonMime != null ? commonMime : "*/*";
+                Intent intent;
+                if (uris.size() == 1) {
+                    intent = new Intent(Intent.ACTION_SEND);
+                    intent.setType(finalMime);
+                    intent.putExtra(Intent.EXTRA_STREAM, uris.get(0));
+                } else {
+                    intent = new Intent(Intent.ACTION_SEND_MULTIPLE);
+                    intent.setType(finalMime);
+                    intent.putParcelableArrayListExtra(Intent.EXTRA_STREAM, uris);
+                }
+                intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+
+                Intent chooser = Intent.createChooser(intent, title);
+                chooser.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                chooser.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+                ctx.startActivity(chooser);
+
+                JSObject ret = new JSObject();
+                ret.put("ok", true);
+                ret.put("count", uris.size());
+                call.resolve(ret);
+            } catch (Exception ex) {
+                call.reject("唤起系统分享失败: " + ex.getMessage());
+            }
+        });
+    }
+
+    private void scanNormalTree(File dir, String relPrefix, JSArray folders, JSArray notes) throws IOException {
+        File[] children = dir.listFiles();
+        if (children == null) return;
+        for (File f : children) {
+            String name = f.getName();
+            if (name.startsWith(".")) continue;
+            String rel = relPrefix.isEmpty() ? name : relPrefix + "/" + name;
+            if (f.isDirectory()) {
+                JSObject fo = new JSObject();
+                fo.put("path", rel);
+                fo.put("createdAt", f.lastModified());
+                folders.put(fo);
+                scanNormalTree(f, rel, folders, notes);
+            } else if (f.isFile() && isMarkdownFile(name)) {
+                notes.put(buildNoteJson(f, relPrefix, "normal"));
+            }
+        }
+    }
+
+    private void scanSpecialZone(File zoneDir, String zone, JSArray notes) throws IOException {
+        if (!zoneDir.exists() || !zoneDir.isDirectory()) return;
+        File[] children = zoneDir.listFiles();
+        if (children == null) return;
+        for (File f : children) {
+            if (f.isFile() && isMarkdownFile(f.getName())) {
+                notes.put(buildNoteJson(f, "", zone));
+            }
+        }
+    }
+
+    private JSObject buildNoteJson(File f, String folderPath, String zone) throws IOException {
+        String filename = f.getName();
+        String title = filename.replaceFirst("(?i)\\.(md|markdown|txt)$", "");
+        JSObject obj = new JSObject();
+        obj.put("id", zone + ":" + (folderPath.isEmpty() ? filename : folderPath + "/" + filename));
+        obj.put("folderPath", folderPath);
+        obj.put("title", title);
+        obj.put("filename", filename);
+        obj.put("content", readTextFile(f));
+        obj.put("createdAt", f.lastModified());
+        obj.put("updatedAt", f.lastModified());
+        obj.put("zone", zone);
+        return obj;
+    }
+
+    private void scanExternalRecursive(File dir, String rel, String notesCanon, int depth, JSArray out, int[] cap) throws IOException {
+        if (depth > 4 || cap[0] >= 300) return;
+        String canon = dir.getCanonicalPath();
+        if (canon.equals(notesCanon) || canon.startsWith(notesCanon + File.separator)) return;
+        File[] children = dir.listFiles();
+        if (children == null) return;
+        for (File f : children) {
+            if (cap[0] >= 300) return;
+            String name = f.getName();
+            if (name.startsWith(".")) continue;
+            if (f.isDirectory()) {
+                scanExternalRecursive(f, rel + "/" + name, notesCanon, depth + 1, out, cap);
+            } else if (f.isFile() && isMarkdownFile(name)) {
+                JSObject obj = new JSObject();
+                obj.put("id", f.getCanonicalPath());
+                obj.put("filename", name);
+                obj.put("sourceDir", rel + "/");
+                obj.put("absPath", f.getCanonicalPath());
+                obj.put("sizeBytes", f.length());
+                obj.put("updatedAt", f.lastModified());
+                out.put(obj);
+                cap[0]++;
+            }
+        }
+    }
+
+    private int countMdQuick(File dir, String notesCanon, int depth) {
+        if (depth > 3) return 0;
+        try {
+            String canon = dir.getCanonicalPath();
+            if (canon.equals(notesCanon) || canon.startsWith(notesCanon + File.separator)) return 0;
+        } catch (IOException ignored) {
+            return 0;
+        }
+        File[] children = dir.listFiles();
+        if (children == null) return 0;
+        int total = 0;
+        for (File f : children) {
+            if (f.getName().startsWith(".")) continue;
+            if (f.isDirectory()) total += countMdQuick(f, notesCanon, depth + 1);
+            else if (f.isFile() && isMarkdownFile(f.getName())) total++;
+        }
+        return total;
+    }
+
+    private boolean isMarkdownFile(String name) {
+        String lower = name.toLowerCase();
+        return lower.endsWith(".md") || lower.endsWith(".markdown");
+    }
+
+    private File resolveSafeChild(File base, String rel) throws IOException {
+        File candidate = new File(base, rel.replaceFirst("^/+", ""));
+        String baseCanon = base.getCanonicalPath();
+        String candCanon = candidate.getCanonicalPath();
+        if (!candCanon.equals(baseCanon) && !candCanon.startsWith(baseCanon + File.separator)) {
+            throw new IOException("非法路径");
+        }
+        return candidate;
+    }
+
+    private String makeUniqueFileName(File dir, String origName) {
+        File f = new File(dir, origName);
+        if (!f.exists()) return origName;
+        String base = origName.replaceFirst("(?i)\\.md$", "");
+        int i = 1;
+        while (new File(dir, base + "(" + i + ").md").exists()) {
+            i++;
+        }
+        return base + "(" + i + ").md";
+    }
+
+    private String readTextFile(File f) throws IOException {
+        try (FileInputStream fis = new FileInputStream(f); ByteArrayOutputStream bos = new ByteArrayOutputStream()) {
+            byte[] buf = new byte[8192];
+            int n;
+            while ((n = fis.read(buf)) != -1) {
+                bos.write(buf, 0, n);
+            }
+            return new String(bos.toByteArray(), StandardCharsets.UTF_8);
+        }
+    }
+
+    private void writeTextFile(File f, String content) throws IOException {
+        File parent = f.getParentFile();
+        if (parent != null && !parent.exists()) {
+            //noinspection ResultOfMethodCallIgnored
+            parent.mkdirs();
+        }
+        try (FileOutputStream fos = new FileOutputStream(f)) {
+            fos.write(content.getBytes(StandardCharsets.UTF_8));
+            fos.flush();
+        }
+    }
+
+    private void copyFile(File src, File dst) throws IOException {
+        try (FileInputStream in = new FileInputStream(src); FileOutputStream out = new FileOutputStream(dst)) {
+            byte[] buf = new byte[16 * 1024];
+            int n;
+            while ((n = in.read(buf)) != -1) out.write(buf, 0, n);
+            out.flush();
+        }
+    }
+
+    private void copyDirectory(File src, File dst) throws IOException {
+        if (!dst.exists()) {
+            //noinspection ResultOfMethodCallIgnored
+            dst.mkdirs();
+        }
+        File[] children = src.listFiles();
+        if (children == null) return;
+        for (File f : children) {
+            File target = new File(dst, f.getName());
+            if (f.isDirectory()) copyDirectory(f, target);
+            else copyFile(f, target);
+        }
+    }
+
+    private void deleteRecursive(File target) {
+        if (target.isDirectory()) {
+            File[] children = target.listFiles();
+            if (children != null) {
+                for (File f : children) deleteRecursive(f);
+            }
+        }
+        //noinspection ResultOfMethodCallIgnored
+        target.delete();
+    }
+}
