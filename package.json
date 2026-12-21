@@ -1,8 +1,8 @@
 {
   "name": "md-notes",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "private": true,
-  "description": "MD便签 — 个人自用安卓离线 Markdown 便签 APP（仿 OPPO 便签交互，零外部 CDN）",
+  "description": "md笔记 — 个人自用安卓离线 Markdown 便签 APP（仿 OPPO 便签交互，零外部 CDN）",
   "scripts": {
     "cap:sync": "npx cap sync android",
     "cap:open": "npx cap open android"

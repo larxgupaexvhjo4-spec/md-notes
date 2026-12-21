@@ -47,7 +47,7 @@ public class MigrationPackPlugin extends Plugin {
                 }
 
                 String dateStr = new SimpleDateFormat("yyyyMMdd", Locale.US).format(new Date());
-                String packName = "MD便签全量备份_" + dateStr + ".mdpack";
+                String packName = "md笔记全量备份_" + dateStr + ".mdpack";
                 File packFile = new File(shareDir, packName);
 
                 int[] count = new int[]{0};

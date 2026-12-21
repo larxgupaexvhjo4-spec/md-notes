@@ -1,4 +1,4 @@
-# MD便签
+# md笔记
 
 极简离线本地 Markdown 便签安卓 APP（仿 OPPO 便签交互，零外部 CDN，断网秒开），支持真实 `.md` 目录映射、多层分组树、9 点手势 + 指纹私密锁、批量转图片/文件分享、`.mdpack` 微信换机迁移与免翻墙自动检测更新。
 
@@ -9,11 +9,11 @@
   - 备用（CDN 加速）：https://cdn.jsdelivr.net/gh/larxgupaexvhjo4-spec/md-notes@main/www/index.html
 - **安卓 APK 下载页（GitHub Release）**：
   - https://github.com/larxgupaexvhjo4-spec/md-notes/releases/latest
-- **国内免梯子直连下载 APK（v1.0.0）**：
-  - https://hk.gh-proxy.org/https://github.com/larxgupaexvhjo4-spec/md-notes/releases/download/v1.0.0/MdNotes-v1.0.0.apk
-  - https://gh-proxy.org/https://github.com/larxgupaexvhjo4-spec/md-notes/releases/download/v1.0.0/MdNotes-v1.0.0.apk
-  - https://gh-proxy.com/https://github.com/larxgupaexvhjo4-spec/md-notes/releases/download/v1.0.0/MdNotes-v1.0.0.apk
-  - https://ghproxy.net/https://github.com/larxgupaexvhjo4-spec/md-notes/releases/download/v1.0.0/MdNotes-v1.0.0.apk
+- **国内免梯子直连下载 APK（v1.1.0）**：
+  - https://hk.gh-proxy.org/https://github.com/larxgupaexvhjo4-spec/md-notes/releases/download/v1.1.0/MdNotes-v1.1.0.apk
+  - https://gh-proxy.org/https://github.com/larxgupaexvhjo4-spec/md-notes/releases/download/v1.1.0/MdNotes-v1.1.0.apk
+  - https://gh-proxy.com/https://github.com/larxgupaexvhjo4-spec/md-notes/releases/download/v1.1.0/MdNotes-v1.1.0.apk
+  - https://ghproxy.net/https://github.com/larxgupaexvhjo4-spec/md-notes/releases/download/v1.1.0/MdNotes-v1.1.0.apk
 
 ## 核心特性
 

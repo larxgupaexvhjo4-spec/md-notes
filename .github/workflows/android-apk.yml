@@ -107,7 +107,7 @@ jobs:
             const tag = process.env.TAG;
             const apk = process.env.APK_FILE;
             const canonical = `https://github.com/${repo}/releases/download/${tag}/${apk}`;
-            let lines = ["MD便签 离线安卓 APP"];
+            let lines = ["md笔记 离线安卓 APP"];
             if (fs.existsSync("version.json")) {
               const m = JSON.parse(fs.readFileSync("version.json", "utf8"));
               if (Array.isArray(m.notes)) lines = m.notes.map(n => "- " + n);
@@ -126,9 +126,9 @@ jobs:
 
           if gh release view "$TAG" --repo "$REPO" >/dev/null 2>&1; then
             gh release upload "$TAG" "$APK_FILE" "$LATEST_APK" --repo "$REPO" --clobber
-            gh release edit "$TAG" --repo "$REPO" --title "MD便签 ${TAG}" --notes "$NOTES"
+            gh release edit "$TAG" --repo "$REPO" --title "md笔记 ${TAG}" --notes "$NOTES"
           else
-            gh release create "$TAG" "$APK_FILE" "$LATEST_APK" --repo "$REPO" --title "MD便签 ${TAG}" --notes "$NOTES"
+            gh release create "$TAG" "$APK_FILE" "$LATEST_APK" --repo "$REPO" --title "md笔记 ${TAG}" --notes "$NOTES"
           fi
 
       - name: Purge jsDelivr CDN cache for version.json

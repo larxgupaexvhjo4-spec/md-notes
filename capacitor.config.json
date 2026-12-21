@@ -1,6 +1,6 @@
 {
   "appId": "com.youhu.mdnotes",
-  "appName": "MD便签",
+  "appName": "md笔记",
   "webDir": "www",
   "android": {
     "backgroundColor": "#000000"

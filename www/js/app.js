@@ -1498,7 +1498,7 @@
 
     ctx.fillStyle = palette.muted;
     ctx.font = '19px -apple-system, "PingFang SC", "Microsoft YaHei", sans-serif';
-    const footer = `${B.getBaseName(note.folderPath || '')}  ·  ${formatEditorTime(note.updatedAt)}  ·  MD便签`;
+    const footer = `${B.getBaseName(note.folderPath || '')}  ·  ${formatEditorTime(note.updatedAt)}  ·  md笔记`;
     ctx.fillText(footer, padX, height - padBottom);
 
     return canvas;
@@ -1538,7 +1538,7 @@
       const c = renderMergedNotesCanvas(notes, palette);
       const blob = await canvasToBlob(c);
       items.push({
-        name: `MD便签合并_${notes.length}篇.png`,
+        name: `md笔记合并_${notes.length}篇.png`,
         dataUrl: c.toDataURL('image/png'),
         blob
       });
@@ -1567,7 +1567,7 @@
     });
   }
 
-  async function shareFilesToOtherApps(fileObjects, shareTitle = 'MD便签分享') {
+  async function shareFilesToOtherApps(fileObjects, shareTitle = 'md笔记分享') {
     // Android 真机优先走 LocalMdFile.shareFiles（FileProvider + ACTION_SEND / ACTION_SEND_MULTIPLE）
     const nativeLocal = B.nativePlugin('LocalMdFile');
     if (nativeLocal) {
@@ -1723,7 +1723,7 @@
 
     $('btnSendImagesShare').onclick = async () => {
       const files = rendered.map(r => new File([r.blob], r.name, { type: 'image/png' }));
-      const res = await shareFilesToOtherApps(files, `MD便签图片（${files.length}张）`);
+      const res = await shareFilesToOtherApps(files, `md笔记图片（${files.length}张）`);
       closeModal();
       if (ui.batchMode && ui.batchPurpose === 'share') {
         exitBatchMode();
@@ -2939,7 +2939,7 @@
     const shell = $('appShell');
     const leftInd = $('edgeBackLeft');
     const rightInd = $('edgeBackRight');
-    const EDGE_ZONE = 28;
+    const EDGE_ZONE = 36;
     const TRIGGER_DIST = 55;
     let swipe = null;
 
@@ -3024,6 +3024,7 @@
     mountStaticIcons();
     bindEvents();
     bindEdgeSwipeBack();
+    window.__mdNotesHandleBack = () => goBackStep();
     renderHome();
 
     // Android 真机挂载真实文件系统与生命周期强存

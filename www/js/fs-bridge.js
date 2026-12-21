@@ -1011,12 +1011,12 @@
     const payload = {
       format: 'mdpack-v1',
       exportedAt: new Date().toISOString(),
-      app: 'MD便签',
-      version: '1.0.0',
+      app: 'md笔记',
+      version: '1.1.0',
       data: state
     };
     const json = JSON.stringify(payload, null, 2);
-    const filename = `MD便签全量备份_${makeDateCompact(new Date())}.mdpack`;
+    const filename = `md笔记全量备份_${makeDateCompact(new Date())}.mdpack`;
     const blob = new Blob([json], { type: 'application/octet-stream' });
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');

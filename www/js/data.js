@@ -121,8 +121,8 @@
         {
           id: 'n_welcome',
           folderPath: '',
-          title: '欢迎使用 MD便签',
-          filename: '欢迎使用 MD便签.md',
+          title: '欢迎使用 md笔记',
+          filename: '欢迎使用 md笔记.md',
           content: '# 纯文本 Markdown 便签\n\n- 所见即原貌：`#`、`**`、`>`、`-` **全部原样保留**\n- 每写一字自动防抖落盘，无繁琐「保存」按钮\n- 点击顶栏信息中的「默认」即可一键移夹\n\n> 提示：左上角图标打开树形分组，右下方暖黄 `+` 秒建新便签。',
           createdAt: now - 3 * hour,
           updatedAt: now - 12 * min,
@@ -190,7 +190,7 @@
         }
       ],
       meta: {
-        pinnedNotes: ['工作/周报提纲 12-21.md', '欢迎使用 MD便签.md'],
+        pinnedNotes: ['工作/周报提纲 12-21.md', '欢迎使用 md笔记.md'],
         pinnedFolders: ['工作'],
         folderOrder: ['工作', '工作/项目A', '灵感', 'AI档案'],
         folderMeta: {
