@@ -1,11 +1,12 @@
 ## 已跑通功能
-- v1.4.0 已准备推送发版：固定签名 Release APK（`MdNotes-v1.4.0.apk`，`versionCode: 5`），`npx cap sync android` 与 `check_release.js --release` 全绿（8 pass, 0 warn），360×780 浏览器 11 步端到端实测通过。
-- 新增单篇笔记「拆分」功能：长按卡片菜单与编辑页右上角 `⋮` 双入口进入拆分工作台，支持任意两行间点按插刀切分成任意篇，并提供按 `## 标题` / `# 标题` / `---` 线 / 空行一键预切与清空切点。
-- 拆分确认弹窗自动提取 `#`/`##` 标题可逐篇改名，提供默认开「正文移除用作标题的首行」（与「合体」互逆）及默认关「拆分后将原笔记移入最近删除」开关，拆出笔记落在原文件夹（含私密区）并按阅读顺序排在前面。
+- v1.5.0 已准备推送发版（`MdNotes-v1.5.0.apk`，`versionCode: 6`）：`npx cap sync android`、`check_release.js --release` 与 360×780 浏览器端到端实测/回归通过（含 Node 单元校验）。
+- 新增单键「纯净阅读视图」（渲染标题/加粗/列表/引用/表格/待办直接勾选回写，长按段落复制剔除 Markdown 符号的纯文本）；编辑页 `⋮` 新增「历史版本」（`.mdnotes_history/` 滚动保留 5 份可预览恢复，排除于列表与 `.mdpack`）、「页内查找与替换」与「文档大纲」。
+- 补齐系统 `ACTION_SEND` 分享文本/链接接收（弹窗二选一新建或追加到带时间戳「灵感箱」末尾）；搜索卡片截取并暖黄 `#F5A623` 高亮命中行，新增「全部 / 当前文件夹」切换胶囊。
 ## 刚改文件路径
-- `www/js/data.js`、`www/js/fs-bridge.js`、`www/index.html`、`www/css/style.css`、`www/js/app.js`、`android/app/src/main/assets/public/`
+- `android/app/src/main/java/com/youhu/mdnotes/{MainActivity,LocalMdFilePlugin,MigrationPackPlugin}.java`
+- `www/{index.html,css/style.css,js/{data,fs-bridge,app}.js}`、`android/app/src/main/assets/public/`
 - `package.json`、`package-lock.json`、`android/app/build.gradle`、`version.json`、`README.md`、`SPEC.md`、`AGENTS.md`、`STATE.md`
 ## 遗留问题
 - 暂无阻断问题。
 ## 下一步建议
-- 等待 GitHub Actions 约 2–3 分钟构建绿勾后，手机旧版 APP 内点「设置 → 检查版本更新」或通过 4 条国内免翻墙通道覆盖升级 `v1.4.0`。
+- 等待 GitHub Actions 构建绿勾后，手机旧版 APP 内点「设置 → 检查版本更新」或通过 4 条国内免翻墙通道覆盖升级 `v1.5.0`。

@@ -3,6 +3,8 @@
   'use strict';
 
   const STORAGE_KEY = 'mdnotes_vfs_v1';
+  const HISTORY_STORAGE_KEY = 'mdnotes_history_v1';
+  const HISTORY_MAX_PER_NOTE = 5;
   const TRASH_TTL_MS = 30 * 24 * 60 * 60 * 1000;
 
   const ILLEGAL_CHAR_MAP = {
@@ -61,6 +63,161 @@
     p.moveFile({ oldRelPath: oldRel, newRelPath: newRel }).catch(err => {
       console.warn('[MdBridge] moveFile failed:', err);
     });
+  }
+
+  function getNoteHistoryKey(noteOrRel) {
+    let raw = '';
+    if (typeof noteOrRel === 'string') {
+      raw = noteOrRel;
+    } else if (noteOrRel) {
+      raw = hasNative('LocalMdFile') && noteOrRel.filename
+        ? getDiskRelPath(noteOrRel.zone || 'normal', noteOrRel.folderPath || '', noteOrRel.filename)
+        : (noteOrRel.id || noteOrRel.filename || '');
+    }
+    if (!raw) return '';
+    let h = 2166136261 >>> 0;
+    for (let i = 0; i < raw.length; i++) {
+      h ^= raw.charCodeAt(i);
+      h = Math.imul(h, 16777619) >>> 0;
+    }
+    let h2 = 0x9e3779b9 >>> 0;
+    for (let i = raw.length - 1; i >= 0; i--) {
+      h2 ^= raw.charCodeAt(i);
+      h2 = Math.imul(h2, 2246822507) >>> 0;
+    }
+    return 'h_' + h.toString(16).padStart(8, '0') + h2.toString(16).padStart(8, '0');
+  }
+
+  function readLocalHistoryMap() {
+    try {
+      const raw = localStorage.getItem(HISTORY_STORAGE_KEY);
+      if (!raw) return {};
+      const parsed = JSON.parse(raw);
+      return parsed && typeof parsed === 'object' ? parsed : {};
+    } catch (_) {
+      return {};
+    }
+  }
+
+  function writeLocalHistoryMap(map) {
+    try {
+      localStorage.setItem(HISTORY_STORAGE_KEY, JSON.stringify(map));
+    } catch (err) {
+      console.warn('[MdBridge] write history failed:', err);
+    }
+  }
+
+  function syncMoveHistoryDir(oldDiskRel, newDiskRel) {
+    const p = nativePlugin('LocalMdFile');
+    if (!p || !oldDiskRel || !newDiskRel || oldDiskRel === newDiskRel) return;
+    const oldKey = getNoteHistoryKey(oldDiskRel);
+    const newKey = getNoteHistoryKey(newDiskRel);
+    if (!oldKey || !newKey || oldKey === newKey) return;
+    p.moveDir({
+      oldRelPath: `.mdnotes_history/${oldKey}`,
+      newRelPath: `.mdnotes_history/${newKey}`
+    }).catch(() => {});
+  }
+
+  async function saveHistorySnapshot(note, snapTitle, snapContent) {
+    if (!note || note.isDraft) return { ok: false };
+    const t = String(snapTitle || '');
+    const c = String(snapContent || '');
+    if (!t.trim() && !c.trim()) return { ok: false };
+    const noteKey = getNoteHistoryKey(note);
+    if (!noteKey) return { ok: false };
+    const savedAt = Date.now();
+    const p = nativePlugin('LocalMdFile');
+    if (p) {
+      try {
+        return await p.saveHistorySnapshot({
+          noteKey,
+          title: t,
+          content: c,
+          savedAt,
+          maxKeep: HISTORY_MAX_PER_NOTE
+        });
+      } catch (err) {
+        console.warn('[MdBridge] saveHistorySnapshot native failed:', err);
+        return { ok: false };
+      }
+    }
+    const map = readLocalHistoryMap();
+    const list = Array.isArray(map[noteKey]) ? map[noteKey] : [];
+    const entryId = String(savedAt) + '_' + Math.random().toString(36).slice(2, 5);
+    list.unshift({ id: entryId, savedAt, title: t, content: c });
+    map[noteKey] = list.slice(0, HISTORY_MAX_PER_NOTE);
+    writeLocalHistoryMap(map);
+    return { ok: true, count: map[noteKey].length };
+  }
+
+  async function listHistorySnapshots(note) {
+    if (!note || note.isDraft) return [];
+    const noteKey = getNoteHistoryKey(note);
+    if (!noteKey) return [];
+    const p = nativePlugin('LocalMdFile');
+    if (p) {
+      try {
+        const res = await p.listHistorySnapshots({ noteKey });
+        return res && Array.isArray(res.snapshots) ? res.snapshots : [];
+      } catch (err) {
+        console.warn('[MdBridge] listHistorySnapshots native failed:', err);
+        return [];
+      }
+    }
+    const map = readLocalHistoryMap();
+    return Array.isArray(map[noteKey]) ? map[noteKey].slice(0, HISTORY_MAX_PER_NOTE) : [];
+  }
+
+  async function clearHistoryForNote(note) {
+    if (!note) return { ok: false };
+    const noteKey = getNoteHistoryKey(note);
+    if (!noteKey) return { ok: false };
+    const p = nativePlugin('LocalMdFile');
+    if (p) {
+      try {
+        return await p.deleteHistoryForNote({ noteKey });
+      } catch (_) {
+        return { ok: false };
+      }
+    }
+    const map = readLocalHistoryMap();
+    if (map[noteKey]) {
+      delete map[noteKey];
+      writeLocalHistoryMap(map);
+    }
+    return { ok: true };
+  }
+
+  function appendToInbox(rawText, subject = '') {
+    const cleanText = String(rawText || '').trim();
+    if (!cleanText) return null;
+    const d = new Date();
+    const pad = n => String(n).padStart(2, '0');
+    const tsStr = `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
+    const cleanSubject = String(subject || '').trim();
+    const entryHeader = `> 🕒 ${tsStr}${cleanSubject ? ' · ' + cleanSubject : ''}`;
+    const entryBlock = `${entryHeader}\n\n${cleanText}`;
+
+    const rootInbox = state.notes.find(
+      n => n.zone === 'normal' && n.folderPath === '' && (n.title === '灵感箱' || n.filename === '灵感箱.md')
+    );
+    const anyInbox = rootInbox || state.notes.find(
+      n => n.zone === 'normal' && (n.title === '灵感箱' || n.filename === '灵感箱.md')
+    );
+
+    if (anyInbox) {
+      const baseContent = (anyInbox.content || '').trimEnd();
+      const nextContent = baseContent ? `${baseContent}\n\n---\n\n${entryBlock}` : entryBlock;
+      const res = saveNote(Object.assign({}, anyInbox, { content: nextContent }));
+      return { note: res.saved || anyInbox, created: false };
+    }
+
+    const draft = createDraftNote('', 'normal');
+    draft.title = '灵感箱';
+    draft.content = `# 灵感箱\n\n${entryBlock}`;
+    const res = saveNote(draft);
+    return { note: res.saved || draft, created: true };
   }
 
   function syncDeleteFileFromDisk(relPath) {
@@ -403,6 +560,7 @@
 
   function resetDemo() {
     state = global.MdData.createSeedState();
+    try { localStorage.removeItem(HISTORY_STORAGE_KEY); } catch (_) {}
     persist();
     return state;
   }
@@ -669,7 +827,9 @@
     old.content = contentRaw;
     old.updatedAt = now;
     persist();
+    const newDiskRel = getDiskRelPath(old.zone, old.folderPath, old.filename);
     syncWriteNoteToDisk(old, oldDiskRel);
+    if (oldDiskRel !== newDiskRel) syncMoveHistoryDir(oldDiskRel, newDiskRel);
     if (metaChanged) syncMetaToDisk();
     return { saved: old, discarded: false };
   }
@@ -701,7 +861,9 @@
       state.meta.pinnedNotes.push(getRelPath(note.folderPath, note.filename));
     }
     persist();
-    syncMoveNoteToDisk(oldDiskRel, getDiskRelPath('normal', note.folderPath, note.filename));
+    const newDiskRel = getDiskRelPath('normal', note.folderPath, note.filename);
+    syncMoveNoteToDisk(oldDiskRel, newDiskRel);
+    syncMoveHistoryDir(oldDiskRel, newDiskRel);
     syncMetaToDisk();
     return note;
   }
@@ -721,7 +883,9 @@
     note.filename = resolveUniqueFileName('', 'private', baseName, note.id);
     note.updatedAt = Date.now();
     persist();
-    syncMoveNoteToDisk(oldDiskRel, getDiskRelPath('private', '', note.filename));
+    const newDiskRel = getDiskRelPath('private', '', note.filename);
+    syncMoveNoteToDisk(oldDiskRel, newDiskRel);
+    syncMoveHistoryDir(oldDiskRel, newDiskRel);
     syncMetaToDisk();
     return note;
   }
@@ -740,7 +904,9 @@
     note.filename = resolveUniqueFileName('', 'trash', baseName, note.id);
     state.meta.trashMeta[note.id] = { origFolderPath, deletedAt: Date.now() };
     persist();
-    syncMoveNoteToDisk(oldDiskRel, getDiskRelPath('trash', '', note.filename));
+    const newDiskRel = getDiskRelPath('trash', '', note.filename);
+    syncMoveNoteToDisk(oldDiskRel, newDiskRel);
+    syncMoveHistoryDir(oldDiskRel, newDiskRel);
     syncMetaToDisk();
     return note;
   }
@@ -755,7 +921,10 @@
 
   function deleteNotePermanently(noteId) {
     const note = state.notes.find(n => n.id === noteId);
-    if (note) syncDeleteFileFromDisk(getDiskRelPath(note.zone, note.folderPath, note.filename));
+    if (note) {
+      syncDeleteFileFromDisk(getDiskRelPath(note.zone, note.folderPath, note.filename));
+      clearHistoryForNote(note);
+    }
     state.notes = state.notes.filter(n => n.id !== noteId);
     delete state.meta.trashMeta[noteId];
     persist();
@@ -905,13 +1074,23 @@
     syncMetaToDisk();
   }
 
-  // 搜索（首页默认屏蔽私密区与回收站；私密区解锁后仅搜索私密区）
-  function searchNotes(query, scope = 'global') {
+  // 搜索（支持 global/all、folder、private；默认屏蔽私密区与回收站）
+  function searchNotes(query, scope = 'global', folderPath = null) {
     const q = (query || '').trim().toLowerCase();
     if (!q) return [];
-    const pool = scope === 'private'
-      ? state.notes.filter(n => n.zone === 'private')
-      : state.notes.filter(n => n.zone === 'normal');
+    let pool;
+    if (scope === 'private') {
+      pool = state.notes.filter(n => n.zone === 'private');
+    } else if (scope === 'folder') {
+      const target = folderPath || '';
+      pool = state.notes.filter(n => {
+        if (n.zone !== 'normal') return false;
+        if (!target) return n.folderPath === '';
+        return n.folderPath === target || n.folderPath.startsWith(target + '/');
+      });
+    } else {
+      pool = state.notes.filter(n => n.zone === 'normal');
+    }
     return sortNotes(
       pool.filter(n =>
         (n.title || '').toLowerCase().includes(q) ||
@@ -1220,6 +1399,10 @@
     importSingleExternalMd,
     mergeNotes,
     splitNote,
+    saveHistorySnapshot,
+    listHistorySnapshots,
+    clearHistoryForNote,
+    appendToInbox,
     consumePendingIncomingFile,
     exportMdPack,
     exportMdPackNative,

@@ -31,7 +31,15 @@
     splitNoteId: null,
     splitLines: [],
     splitCuts: new Set(),
-    splitStripHr: false
+    splitStripHr: false,
+    editorPreviewMode: false,
+    editorSessionInitial: null,
+    editorSnapshotTaken: false,
+    searchMode: 'all',
+    findOpen: false,
+    findReplaceVisible: true,
+    findMatches: [],
+    findIndex: -1
   };
 
   const $ = id => document.getElementById(id);
@@ -160,10 +168,15 @@
     $('btnManagerScan').innerHTML = `${renderUiIcon('scan', 18)}<span>扫描手机内的 .md</span>`;
 
     $('btnEditorBack').innerHTML = renderUiIcon('back', 20);
+    $('btnEditorPreview').innerHTML = renderUiIcon('eye', 18);
     $('btnEditorUndo').innerHTML = renderUiIcon('undo', 18);
     $('btnEditorRedo').innerHTML = renderUiIcon('redo', 18);
     $('btnEditorShare').innerHTML = renderUiIcon('share', 18);
     $('btnEditorMore').innerHTML = renderUiIcon('more', 20);
+    $('btnFindPrev').innerHTML = renderUiIcon('arrowUp', 16);
+    $('btnFindNext').innerHTML = renderUiIcon('arrowDown', 16);
+    $('btnFindToggleReplace').innerHTML = renderUiIcon('replace', 15);
+    $('btnFindClose').innerHTML = renderUiIcon('close', 16);
     $('btnSplitBack').innerHTML = renderUiIcon('back', 20);
 
     $('btnCloseSettings').innerHTML = renderUiIcon('back', 20);
@@ -277,12 +290,49 @@
     });
   }
 
+  function buildSearchSnippet(content, query) {
+    const raw = String(content || '');
+    const q = String(query || '').trim();
+    if (!q || !raw.trim()) return raw.trim() || '（空正文）';
+    const qLower = q.toLowerCase();
+    const lines = raw.split(/\r?\n/);
+    let hitIdx = -1;
+    for (let i = 0; i < lines.length; i++) {
+      if (lines[i].toLowerCase().includes(qLower)) {
+        hitIdx = i;
+        break;
+      }
+    }
+    if (hitIdx === -1) {
+      return raw.trim() || '（空正文）';
+    }
+    const formatLine = line => {
+      const idx = line.toLowerCase().indexOf(qLower);
+      if (idx === -1 || idx <= 18) return line;
+      const start = Math.max(0, idx - 14);
+      return '…' + line.slice(start);
+    };
+    const hitLine = formatLine(lines[hitIdx].trim());
+    let nextLine = '';
+    for (let j = hitIdx + 1; j < lines.length; j++) {
+      const t = lines[j].trim();
+      if (t) {
+        nextLine = formatLine(t);
+        break;
+      }
+    }
+    if (nextLine) return `${hitLine}\n${nextLine}`;
+    return hitLine;
+  }
+
   function renderNoteCardHtml(note, opts = {}) {
     const isPinned = B.isNotePinned(note);
     const selected = ui.selectedIds.has(note.id);
     const orderIdx = ui.batchMode && ui.batchPurpose === 'merge' ? ui.selectedOrder.indexOf(note.id) : -1;
     const titleRaw = note.title || (note.filename || '').replace(/\.md$/i, '') || '无标题';
-    const previewRaw = (note.content || '').trim() || '（空正文）';
+    const previewRaw = opts.highlightQuery
+      ? buildSearchSnippet(note.content, opts.highlightQuery)
+      : ((note.content || '').trim() || '（空正文）');
 
     let titleHtml = escapeHtml(titleRaw);
     let previewHtml = escapeHtml(previewRaw);
@@ -1374,6 +1424,13 @@
     }
 
     ui.editorDirty = false;
+    if (ui.activeNote && !ui.activeNote.isDraft) {
+      ui.editorSessionInitial = { title: ui.activeNote.title || '', content: ui.activeNote.content || '' };
+      ui.editorSnapshotTaken = false;
+    } else {
+      ui.editorSessionInitial = null;
+      ui.editorSnapshotTaken = true;
+    }
     $('editorTitle').value = ui.activeNote.title || '';
     $('editorBody').value = ui.activeNote.content || '';
     updateEditorInfoBar();
@@ -1381,6 +1438,8 @@
     // 初始化撤销/重做栈
     ui.undoStack = [{ title: ui.activeNote.title || '', content: ui.activeNote.content || '' }];
     ui.redoStack = [];
+    closeEditorFindBar();
+    toggleEditorPreview(false);
     updateUndoRedoButtons();
 
     $('viewEditor').classList.remove('hidden');
@@ -1461,10 +1520,693 @@
 
   function closeEditor() {
     clearTimeout(ui.undoTimer);
+    closeEditorFindBar();
+    toggleEditorPreview(false);
     flushEditorSave(true);
     ui.activeNote = null;
+    ui.editorSessionInitial = null;
+    ui.editorSnapshotTaken = false;
     $('viewEditor').classList.add('hidden');
     renderHome();
+  }
+
+  // ===== v1.5.0 历史快照防误删 =====
+  function maybeTakeInitialHistorySnapshot() {
+    if (ui.editorSnapshotTaken || !ui.activeNote || ui.activeNote.isDraft || !ui.editorSessionInitial) return;
+    const initTitle = ui.editorSessionInitial.title || '';
+    const initContent = ui.editorSessionInitial.content || '';
+    if (!initTitle.trim() && !initContent.trim()) {
+      ui.editorSnapshotTaken = true;
+      return;
+    }
+    const curTitle = $('editorTitle').value;
+    const curContent = $('editorBody').value;
+    if (curTitle === initTitle && curContent === initContent) return;
+    ui.editorSnapshotTaken = true;
+    B.saveHistorySnapshot(ui.activeNote, initTitle, initContent).catch(() => {});
+  }
+
+  function formatHistoryTime(ts) {
+    const d = new Date(ts || Date.now());
+    const pad = n => String(n).padStart(2, '0');
+    return `${d.getFullYear()}/${pad(d.getMonth() + 1)}/${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`;
+  }
+
+  async function openHistoryModal() {
+    if (!ui.activeNote || ui.activeNote.isDraft) {
+      showToast('新笔记尚无历史版本，编辑保存后再试');
+      return;
+    }
+    flushEditorSave(false);
+    const liveNote = B.getNoteById(ui.activeNote.id) || ui.activeNote;
+    const list = await B.listHistorySnapshots(liveNote);
+    if (!list.length) {
+      showModal(
+        `<div class="dialog-card">
+          <h3 class="sheet-title">历史版本</h3>
+          <p class="dialog-msg">暂无历史快照。<br>每次打开已有笔记首次修改前，系统都会自动留存一份快照（单篇最多保留最近 5 份）。</p>
+          <div class="dialog-actions">
+            <button class="pill-action-btn primary" id="histEmptyOk">知道了</button>
+          </div>
+        </div>`,
+        { center: true }
+      );
+      $('histEmptyOk').onclick = closeModal;
+      return;
+    }
+
+    const renderList = () => {
+      showModal(
+        `<div class="sheet">
+          <div class="sheet-handle"></div>
+          <div class="sheet-header">
+            <h3 class="sheet-title">历史版本（最近 ${list.length} 份）</h3>
+            <button class="pill-action-btn" id="histClose">关闭</button>
+          </div>
+          <p class="dialog-msg" style="margin:0">快照独立存于隐藏目录，不污染原 .md 文件；点击可预览并一键恢复。</p>
+          <div class="history-list">
+            ${list.map((s, idx) => {
+              const snippet = String(s.content || '').trim().replace(/\s+/g, ' ').slice(0, 80) || '（空正文）';
+              const words = countWords(s.title || '') + countWords(s.content || '');
+              return `<button class="history-item" data-hist-idx="${idx}" type="button">
+                <div class="history-item-head">
+                  <span>${formatHistoryTime(s.savedAt)}</span>
+                  <span>${words}字</span>
+                </div>
+                <div class="history-item-title">${escapeHtml(s.title || '无标题')}</div>
+                <div class="history-item-snippet">${escapeHtml(snippet)}</div>
+              </button>`;
+            }).join('')}
+          </div>
+        </div>`
+      );
+      $('histClose').onclick = closeModal;
+      $('modalBackdrop').querySelectorAll('[data-hist-idx]').forEach(btn => {
+        btn.onclick = () => showSnapshotPreview(Number(btn.getAttribute('data-hist-idx')));
+      });
+    };
+
+    const showSnapshotPreview = idx => {
+      const snap = list[idx];
+      if (!snap) return;
+      showModal(
+        `<div class="sheet">
+          <div class="sheet-handle"></div>
+          <div class="sheet-header">
+            <h3 class="sheet-title">预览历史快照</h3>
+            <button class="pill-action-btn" id="histBack">返回</button>
+          </div>
+          <div class="history-item-head" style="padding:0 2px">
+            <span>${formatHistoryTime(snap.savedAt)}</span>
+            <span>${countWords(snap.title || '') + countWords(snap.content || '')}字</span>
+          </div>
+          <div class="history-preview-box"><strong>${escapeHtml(snap.title || '无标题')}</strong>\n\n${escapeHtml(snap.content || '（空正文）')}</div>
+          <div class="sheet-btn-row">
+            <button class="pill-action-btn" id="histCancel">取消</button>
+            <button class="pill-action-btn primary" id="histRestore">恢复此版本覆盖当前</button>
+          </div>
+        </div>`
+      );
+      $('histBack').onclick = renderList;
+      $('histCancel').onclick = closeModal;
+      $('histRestore').onclick = async () => {
+        const curTitle = $('editorTitle').value;
+        const curContent = $('editorBody').value;
+        if (curTitle !== (snap.title || '') || curContent !== (snap.content || '')) {
+          await B.saveHistorySnapshot(liveNote, curTitle, curContent);
+        }
+        pushUndoSnapshot();
+        $('editorTitle').value = snap.title || '';
+        $('editorBody').value = snap.content || '';
+        ui.activeNote.title = snap.title || '';
+        ui.activeNote.content = snap.content || '';
+        ui.editorSessionInitial = { title: snap.title || '', content: snap.content || '' };
+        ui.editorSnapshotTaken = false;
+        pushUndoSnapshot();
+        updateEditorInfoBar();
+        flushEditorSave(false);
+        if (ui.editorPreviewMode) renderEditorPreviewContent();
+        if (ui.findOpen) updateEditorFindMatches(false);
+        closeModal();
+        showToast('已恢复历史版本（当前版本已备份）');
+      };
+    };
+
+    renderList();
+  }
+
+  // ===== v1.5.0 纯净阅读视图 + 段落纯文本复制 =====
+  function renderInlineMarkdown(rawText) {
+    const codeTokens = [];
+    let s = escapeHtml(rawText || '');
+    s = s.replace(/`([^`]+)`/g, (_, code) => {
+      const token = `\u0000CODE${codeTokens.length}\u0000`;
+      codeTokens.push(`<code>${code}</code>`);
+      return token;
+    });
+    s = s.replace(/!\[([^\]]*)\]\(([^)\s]+)\)/g, (_, alt) => `[图片: ${alt || '未命名'}]`);
+    s = s.replace(/\[([^\]]+)\]\(([^)\s]+)\)/g, (full, text, url) => {
+      const safeUrl = url.replace(/&amp;/g, '&').trim();
+      if (/^(https?:\/\/|mailto:)/i.test(safeUrl)) {
+        return `<a class="md-link" href="${escapeHtml(safeUrl)}" target="_blank" rel="noopener noreferrer">${text}</a>`;
+      }
+      return text;
+    });
+    s = s.replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>');
+    s = s.replace(/__([^_]+)__/g, '<strong>$1</strong>');
+    s = s.replace(/~~([^~]+)~~/g, '<del>$1</del>');
+    s = s.replace(/(^|[^*])\*([^*\n]+)\*(?!\*)/g, '$1<em>$2</em>');
+    s = s.replace(/\u0000CODE(\d+)\u0000/g, (_, idx) => codeTokens[Number(idx)] || '');
+    return s;
+  }
+
+  function splitTableRow(line) {
+    let t = String(line || '').trim();
+    if (t.startsWith('|')) t = t.slice(1);
+    if (t.endsWith('|')) t = t.slice(0, -1);
+    return t.split('|').map(c => c.trim());
+  }
+
+  function isTableSeparatorLine(line) {
+    const t = String(line || '').trim();
+    if (!t.includes('|') && !t.includes('-')) return false;
+    return /^\|?\s*:?-{2,}:?\s*(\|\s*:?-{2,}:?\s*)+\|?$/.test(t) || /^\|?\s*:?-{2,}:?\s*\|$/.test(t);
+  }
+
+  function stripMarkdownSymbols(rawText) {
+    const lines = String(rawText || '').split(/\r?\n/);
+    const out = [];
+    for (const line of lines) {
+      const trimmed = line.trim();
+      if (/^```/.test(trimmed)) continue;
+      if (/^(\*{3,}|-{3,}|_{3,})$/.test(trimmed)) continue;
+      if (isTableSeparatorLine(trimmed)) continue;
+      let s = line;
+      if (/^\s*\|.+\|\s*$/.test(s)) {
+        s = splitTableRow(s).join('  ');
+      }
+      s = s.replace(/^\s{0,3}#{1,6}\s+/, '');
+      s = s.replace(/^\s*>\s?/, '');
+      s = s.replace(/^\s*[-*+]\s+\[[ xX]\]\s+/, '');
+      s = s.replace(/^\s*[-*+]\s+/, '');
+      s = s.replace(/^\s*\d+[.)]\s+/, '');
+      s = s.replace(/!\[([^\]]*)\]\([^)]+\)/g, '$1');
+      s = s.replace(/\[([^\]]+)\]\(([^)]+)\)/g, (_, label, url) => (label.trim() === url.trim() ? url.trim() : `${label.trim()} ${url.trim()}`));
+      s = s.replace(/\*\*([^*]+)\*\*/g, '$1');
+      s = s.replace(/__([^_]+)__/g, '$1');
+      s = s.replace(/~~([^~]+)~~/g, '$1');
+      s = s.replace(/\*([^*\n]+)\*/g, '$1');
+      s = s.replace(/`([^`]+)`/g, '$1');
+      s = s.replace(/\s+#+\s*$/, '');
+      out.push(s.trimEnd());
+    }
+    return out.join('\n').replace(/\n{3,}/g, '\n\n').trim();
+  }
+
+  function renderMarkdownPreview(title, content) {
+    const lines = String(content || '').split(/\r?\n/);
+    const html = [];
+    if (String(title || '').trim()) {
+      html.push(`<h1 class="md-preview-title md-copy-block" data-raw-title="1">${escapeHtml(title.trim())}</h1>`);
+    }
+    let i = 0;
+    while (i < lines.length) {
+      const line = lines[i];
+      const trimmed = line.trim();
+      if (!trimmed) {
+        i++;
+        continue;
+      }
+
+      // 围栏代码块
+      if (/^```/.test(trimmed)) {
+        const start = i;
+        i++;
+        const codeLines = [];
+        while (i < lines.length && !/^```/.test(lines[i].trim())) {
+          codeLines.push(lines[i]);
+          i++;
+        }
+        const end = i < lines.length ? i : i - 1;
+        if (i < lines.length) i++;
+        html.push(`<pre class="md-code-block md-copy-block" data-raw-start="${start}" data-raw-end="${end}"><code>${escapeHtml(codeLines.join('\n'))}</code></pre>`);
+        continue;
+      }
+
+      // 标题
+      const hm = line.match(/^(#{1,6})\s+(.+?)\s*#*\s*$/);
+      if (hm) {
+        const lvl = hm[1].length;
+        html.push(`<h${lvl} class="md-copy-block" data-line-idx="${i}" data-raw-start="${i}" data-raw-end="${i}">${renderInlineMarkdown(hm[2])}</h${lvl}>`);
+        i++;
+        continue;
+      }
+
+      // 水平分隔线
+      if (/^(\*{3,}|-{3,}|_{3,})$/.test(trimmed)) {
+        html.push('<hr class="md-hr">');
+        i++;
+        continue;
+      }
+
+      // 表格
+      if (line.includes('|') && i + 1 < lines.length && isTableSeparatorLine(lines[i + 1])) {
+        const start = i;
+        const headers = splitTableRow(line);
+        i += 2;
+        const rows = [];
+        while (i < lines.length && lines[i].trim() && lines[i].includes('|')) {
+          rows.push(splitTableRow(lines[i]));
+          i++;
+        }
+        const end = i - 1;
+        const thead = `<thead><tr>${headers.map(h => `<th>${renderInlineMarkdown(h)}</th>`).join('')}</tr></thead>`;
+        const tbody = rows.length
+          ? `<tbody>${rows.map(r => `<tr>${headers.map((_, ci) => `<td>${renderInlineMarkdown(r[ci] || '')}</td>`).join('')}</tr>`).join('')}</tbody>`
+          : '';
+        html.push(`<div class="md-table-wrap md-copy-block" data-raw-start="${start}" data-raw-end="${end}"><table class="md-table">${thead}${tbody}</table></div>`);
+        continue;
+      }
+
+      // 引用块
+      if (/^\s*>\s?/.test(line)) {
+        const start = i;
+        const qLines = [];
+        while (i < lines.length && /^\s*>\s?/.test(lines[i])) {
+          qLines.push(lines[i].replace(/^\s*>\s?/, ''));
+          i++;
+        }
+        const end = i - 1;
+        html.push(`<blockquote class="md-quote md-copy-block" data-raw-start="${start}" data-raw-end="${end}">${qLines.map(renderInlineMarkdown).join('<br>')}</blockquote>`);
+        continue;
+      }
+
+      // 待办清单
+      if (/^\s*[-*+]\s+\[[ xX]\]\s+/.test(line)) {
+        const items = [];
+        while (i < lines.length && /^\s*[-*+]\s+\[[ xX]\]\s+/.test(lines[i])) {
+          const tm = lines[i].match(/^\s*[-*+]\s+\[([ xX])\]\s+(.*)$/);
+          const checked = tm[1].toLowerCase() === 'x';
+          items.push(`<li class="md-task-item md-copy-block ${checked ? 'checked' : ''}" data-raw-start="${i}" data-raw-end="${i}">
+            <input type="checkbox" class="md-task-cb" data-line-idx="${i}" ${checked ? 'checked' : ''} aria-label="切换待办状态">
+            <span class="md-task-text">${renderInlineMarkdown(tm[2])}</span>
+          </li>`);
+          i++;
+        }
+        html.push(`<ul class="md-task-list">${items.join('')}</ul>`);
+        continue;
+      }
+
+      // 无序列表
+      if (/^\s*[-*+]\s+/.test(line)) {
+        const start = i;
+        const items = [];
+        while (i < lines.length && /^\s*[-*+]\s+/.test(lines[i]) && !/^\s*[-*+]\s+\[[ xX]\]\s+/.test(lines[i])) {
+          items.push(`<li>${renderInlineMarkdown(lines[i].replace(/^\s*[-*+]\s+/, ''))}</li>`);
+          i++;
+        }
+        html.push(`<ul class="md-list md-copy-block" data-raw-start="${start}" data-raw-end="${i - 1}">${items.join('')}</ul>`);
+        continue;
+      }
+
+      // 有序列表
+      if (/^\s*\d+[.)]\s+/.test(line)) {
+        const start = i;
+        const items = [];
+        while (i < lines.length && /^\s*\d+[.)]\s+/.test(lines[i])) {
+          items.push(`<li>${renderInlineMarkdown(lines[i].replace(/^\s*\d+[.)]\s+/, ''))}</li>`);
+          i++;
+        }
+        html.push(`<ol class="md-list md-copy-block" data-raw-start="${start}" data-raw-end="${i - 1}">${items.join('')}</ol>`);
+        continue;
+      }
+
+      // 普通段落
+      const start = i;
+      const pLines = [];
+      while (
+        i < lines.length &&
+        lines[i].trim() &&
+        !/^```/.test(lines[i].trim()) &&
+        !/^(#{1,6})\s+/.test(lines[i]) &&
+        !/^\s*>\s?/.test(lines[i]) &&
+        !/^(\*{3,}|-{3,}|_{3,})$/.test(lines[i].trim()) &&
+        !/^\s*[-*+]\s+/.test(lines[i]) &&
+        !/^\s*\d+[.)]\s+/.test(lines[i]) &&
+        !(lines[i].includes('|') && i + 1 < lines.length && isTableSeparatorLine(lines[i + 1]))
+      ) {
+        pLines.push(lines[i]);
+        i++;
+      }
+      if (!pLines.length) {
+        pLines.push(lines[i]);
+        i++;
+      }
+      html.push(`<p class="md-copy-block" data-raw-start="${start}" data-raw-end="${i - 1}">${pLines.map(renderInlineMarkdown).join('<br>')}</p>`);
+    }
+
+    if (!html.length) {
+      html.push('<p style="color:var(--text-muted)">（空内容，点击右上角图标返回纯文本编辑）</p>');
+    } else {
+      html.push('<div class="md-preview-hint">长按任意段落可复制纯文本（自动剔除 Markdown 符号）</div>');
+    }
+    return html.join('');
+  }
+
+  function renderEditorPreviewContent() {
+    $('editorPreview').innerHTML = renderMarkdownPreview($('editorTitle').value, $('editorBody').value);
+  }
+
+  function toggleEditorPreview(forceState) {
+    const next = typeof forceState === 'boolean' ? forceState : !ui.editorPreviewMode;
+    ui.editorPreviewMode = next;
+    const btn = $('btnEditorPreview');
+    const titleEl = $('editorTitle');
+    const bodyBox = $('editorTextareaBox');
+    const previewEl = $('editorPreview');
+
+    if (next) {
+      flushEditorSave(false);
+      closeEditorFindBar();
+      renderEditorPreviewContent();
+      titleEl.classList.add('hidden');
+      bodyBox.classList.add('hidden');
+      previewEl.classList.remove('hidden');
+      btn.classList.add('active');
+      btn.innerHTML = renderUiIcon('edit', 18);
+      btn.setAttribute('aria-label', '返回纯文本编辑');
+      $('btnEditorUndo').disabled = true;
+      $('btnEditorRedo').disabled = true;
+    } else {
+      titleEl.classList.remove('hidden');
+      bodyBox.classList.remove('hidden');
+      previewEl.classList.add('hidden');
+      btn.classList.remove('active');
+      btn.innerHTML = renderUiIcon('eye', 18);
+      btn.setAttribute('aria-label', '纯净阅读视图');
+      updateUndoRedoButtons();
+    }
+  }
+
+  function openParagraphCopySheet(blockEl) {
+    if (!blockEl) return;
+    let rawText = '';
+    if (blockEl.getAttribute('data-raw-title') === '1') {
+      rawText = $('editorTitle').value || '';
+    } else {
+      const start = Number(blockEl.getAttribute('data-raw-start'));
+      const end = Number(blockEl.getAttribute('data-raw-end'));
+      const lines = $('editorBody').value.split(/\r?\n/);
+      if (!Number.isNaN(start) && !Number.isNaN(end) && end >= start) {
+        rawText = lines.slice(start, end + 1).join('\n');
+      } else {
+        rawText = blockEl.textContent || '';
+      }
+    }
+    const cleanBlock = stripMarkdownSymbols(rawText) || (blockEl.textContent || '').trim();
+    const fullClean = stripMarkdownSymbols(
+      ($('editorTitle').value.trim() ? `${$('editorTitle').value.trim()}\n\n` : '') + $('editorBody').value
+    );
+
+    showModal(
+      `<div class="sheet">
+        <div class="sheet-handle"></div>
+        <div class="sheet-header">
+          <h3 class="sheet-title">复制纯文本</h3>
+          <button class="pill-action-btn" id="cpClose">取消</button>
+        </div>
+        <p class="dialog-msg" style="margin:0">已自动剔除 Markdown 符号，可直接粘贴到微信：</p>
+        <div class="history-preview-box">${escapeHtml(cleanBlock)}</div>
+        <div class="action-list">
+          <button class="action-item" id="cpBlock">${renderUiIcon('copy', 17)}<span><strong>复制本段纯文本</strong></span></button>
+          <button class="action-item" id="cpFull">${renderUiIcon('fileText', 17)}<span>复制全文纯文本</span></button>
+        </div>
+      </div>`
+    );
+    $('cpClose').onclick = closeModal;
+    $('cpBlock').onclick = async () => {
+      await copyTextToClipboard(cleanBlock, '已复制本段纯文本');
+      closeModal();
+    };
+    $('cpFull').onclick = async () => {
+      await copyTextToClipboard(fullClean, '已复制全文纯文本');
+      closeModal();
+    };
+  }
+
+  // ===== v1.5.0 页内查找替换 & 文档大纲 =====
+  function syncFindHighlightsScroll() {
+    if (!ui.findOpen) return;
+    $('editorFindHighlights').scrollTop = $('editorBody').scrollTop;
+  }
+
+  function openEditorFindBar(showReplace = true) {
+    if (!ui.activeNote) return;
+    if (ui.editorPreviewMode) toggleEditorPreview(false);
+    ui.findOpen = true;
+    ui.findReplaceVisible = !!showReplace;
+    $('editorFindBar').classList.remove('hidden');
+    $('editorReplaceRow').classList.toggle('hidden', !ui.findReplaceVisible);
+    $('btnFindToggleReplace').classList.toggle('active', ui.findReplaceVisible);
+    $('editorFindHighlights').classList.remove('hidden');
+    updateEditorFindMatches(false);
+    setTimeout(() => $('editorFindInput').focus(), 40);
+  }
+
+  function closeEditorFindBar() {
+    ui.findOpen = false;
+    ui.findMatches = [];
+    ui.findIndex = -1;
+    $('editorFindBar').classList.add('hidden');
+    $('editorFindHighlights').classList.add('hidden');
+    $('editorFindHighlights').innerHTML = '';
+    $('editorFindCount').textContent = '0/0';
+  }
+
+  function scrollFindMatchIntoView(match) {
+    if (!match) return;
+    const hl = $('editorFindHighlights');
+    const curMark = hl.querySelector('mark.current');
+    if (curMark) {
+      const ta = $('editorBody');
+      const target = Math.max(0, curMark.offsetTop - Math.floor(ta.clientHeight * 0.35));
+      ta.scrollTop = target;
+      hl.scrollTop = target;
+      const wrap = document.querySelector('.editor-body-wrap');
+      if (wrap && ta.scrollHeight <= ta.clientHeight + 2) {
+        wrap.scrollTop = Math.max(0, curMark.offsetTop + $('editorTitle').offsetHeight - 60);
+      }
+    }
+  }
+
+  function updateEditorFindMatches(keepIndex = false) {
+    if (!ui.findOpen) return;
+    const text = $('editorBody').value || '';
+    const query = $('editorFindInput').value || '';
+    const hl = $('editorFindHighlights');
+    if (!query) {
+      ui.findMatches = [];
+      ui.findIndex = -1;
+      $('editorFindCount').textContent = '0/0';
+      hl.textContent = text + '\n';
+      syncFindHighlightsScroll();
+      return;
+    }
+
+    const qLower = query.toLowerCase();
+    const tLower = text.toLowerCase();
+    const matches = [];
+    let pos = 0;
+    while (pos <= tLower.length - qLower.length) {
+      const found = tLower.indexOf(qLower, pos);
+      if (found === -1) break;
+      matches.push({ start: found, end: found + query.length });
+      pos = found + query.length;
+    }
+    ui.findMatches = matches;
+    if (!matches.length) {
+      ui.findIndex = -1;
+      $('editorFindCount').textContent = '0/0';
+      hl.textContent = text + '\n';
+      syncFindHighlightsScroll();
+      return;
+    }
+
+    if (keepIndex && ui.findIndex >= 0 && ui.findIndex < matches.length) {
+      // 保留当前索引
+    } else if (ui.findIndex >= matches.length) {
+      ui.findIndex = matches.length - 1;
+    } else {
+      ui.findIndex = 0;
+    }
+    $('editorFindCount').textContent = `${ui.findIndex + 1}/${matches.length}`;
+
+    let html = '';
+    let cursor = 0;
+    for (let i = 0; i < matches.length; i++) {
+      const m = matches[i];
+      html += escapeHtml(text.slice(cursor, m.start));
+      html += `<mark class="find-hl ${i === ui.findIndex ? 'current' : ''}">${escapeHtml(text.slice(m.start, m.end))}</mark>`;
+      cursor = m.end;
+    }
+    html += escapeHtml(text.slice(cursor)) + '\n';
+    hl.innerHTML = html;
+    syncFindHighlightsScroll();
+    scrollFindMatchIntoView(matches[ui.findIndex]);
+  }
+
+  function stepEditorFind(delta) {
+    if (!ui.findMatches.length) return;
+    const len = ui.findMatches.length;
+    ui.findIndex = (ui.findIndex + delta + len) % len;
+    updateEditorFindMatches(true);
+  }
+
+  function replaceCurrentMatch() {
+    if (!ui.findMatches.length || ui.findIndex < 0) {
+      showToast('没有可替换的匹配项');
+      return;
+    }
+    const ta = $('editorBody');
+    const replacement = $('editorReplaceInput').value;
+    const m = ui.findMatches[ui.findIndex];
+    maybeTakeInitialHistorySnapshot();
+    pushUndoSnapshot();
+    const val = ta.value;
+    ta.value = val.slice(0, m.start) + replacement + val.slice(m.end);
+    ui.activeNote.content = ta.value;
+    pushUndoSnapshot();
+    updateEditorInfoBar();
+    scheduleAutoSave();
+    updateEditorFindMatches(true);
+    showToast('已替换 1 处');
+  }
+
+  function replaceAllMatches() {
+    const query = $('editorFindInput').value || '';
+    if (!query || !ui.findMatches.length) {
+      showToast('没有可替换的匹配项');
+      return;
+    }
+    const ta = $('editorBody');
+    const replacement = $('editorReplaceInput').value;
+    const count = ui.findMatches.length;
+    maybeTakeInitialHistorySnapshot();
+    pushUndoSnapshot();
+    const val = ta.value;
+    let out = '';
+    let cursor = 0;
+    for (const m of ui.findMatches) {
+      out += val.slice(cursor, m.start) + replacement;
+      cursor = m.end;
+    }
+    out += val.slice(cursor);
+    ta.value = out;
+    ui.activeNote.content = out;
+    pushUndoSnapshot();
+    updateEditorInfoBar();
+    scheduleAutoSave();
+    updateEditorFindMatches(false);
+    showToast(`已全部替换 ${count} 处`);
+  }
+
+  function extractMarkdownOutline(content) {
+    const lines = String(content || '').split(/\r?\n/);
+    const outline = [];
+    let inFence = false;
+    let offset = 0;
+    for (let i = 0; i < lines.length; i++) {
+      const line = lines[i];
+      if (/^```/.test(line.trim())) {
+        inFence = !inFence;
+      } else if (!inFence) {
+        const hm = line.match(/^(#{1,3})\s+(.+?)\s*#*\s*$/);
+        if (hm) {
+          outline.push({
+            level: hm[1].length,
+            text: hm[2].trim(),
+            lineIdx: i,
+            charOffset: offset,
+            rawLength: line.length
+          });
+        }
+      }
+      offset += line.length + 1;
+    }
+    return outline;
+  }
+
+  function jumpToOutlineItem(item) {
+    if (!item) return;
+    if (ui.editorPreviewMode) {
+      const el = $('editorPreview').querySelector(`[data-line-idx="${item.lineIdx}"]`);
+      if (el) {
+        el.scrollIntoView({ behavior: 'smooth', block: 'start' });
+        el.classList.remove('md-jump-flash');
+        void el.offsetWidth;
+        el.classList.add('md-jump-flash');
+      }
+      return;
+    }
+    const ta = $('editorBody');
+    ta.focus();
+    ta.setSelectionRange(item.charOffset, item.charOffset + item.rawLength);
+    // 测量字符行高偏移以滚到可见区
+    const mirror = document.createElement('div');
+    const cs = window.getComputedStyle(ta);
+    mirror.style.cssText = `position:fixed;visibility:hidden;pointer-events:none;top:-9999px;left:0;width:${ta.clientWidth}px;font:${cs.font};line-height:${cs.lineHeight};white-space:pre-wrap;word-break:break-word;`;
+    mirror.textContent = ta.value.slice(0, item.charOffset);
+    document.body.appendChild(mirror);
+    const y = mirror.scrollHeight;
+    mirror.remove();
+    ta.scrollTop = Math.max(0, y - 40);
+    const wrap = document.querySelector('.editor-body-wrap');
+    if (wrap && ta.scrollHeight <= ta.clientHeight + 2) {
+      wrap.scrollTop = Math.max(0, y + $('editorTitle').offsetHeight - 40);
+    }
+    showToast(`已跳至：${item.text}`);
+  }
+
+  function openOutlineModal() {
+    if (!ui.activeNote) return;
+    const outline = extractMarkdownOutline($('editorBody').value);
+    if (!outline.length) {
+      showModal(
+        `<div class="dialog-card">
+          <h3 class="sheet-title">文档大纲</h3>
+          <p class="dialog-msg">当前笔记暂无 Markdown 标题。<br>在正文中使用 # / ## / ### 即可自动生成目录大纲。</p>
+          <div class="dialog-actions">
+            <button class="pill-action-btn primary" id="outEmptyOk">知道了</button>
+          </div>
+        </div>`,
+        { center: true }
+      );
+      $('outEmptyOk').onclick = closeModal;
+      return;
+    }
+    showModal(
+      `<div class="sheet">
+        <div class="sheet-handle"></div>
+        <div class="sheet-header">
+          <h3 class="sheet-title">文档大纲（${outline.length} 节）</h3>
+          <button class="pill-action-btn" id="outClose">关闭</button>
+        </div>
+        <div class="outline-list">
+          ${outline.map((item, idx) => `<button class="outline-item" data-level="${item.level}" data-out-idx="${idx}" type="button">
+            <span class="outline-badge">H${item.level}</span>
+            <span class="outline-text">${escapeHtml(item.text)}</span>
+          </button>`).join('')}
+        </div>
+      </div>`
+    );
+    $('outClose').onclick = closeModal;
+    $('modalBackdrop').querySelectorAll('[data-out-idx]').forEach(btn => {
+      btn.onclick = () => {
+        const item = outline[Number(btn.getAttribute('data-out-idx'))];
+        closeModal();
+        setTimeout(() => jumpToOutlineItem(item), 50);
+      };
+    });
   }
 
   // ===== 离线 Canvas 渲染便签图片（支持每篇独立图 / 合并长图，零外部依赖） =====
@@ -1804,6 +2546,25 @@
 
     openPopover([
       {
+        id: 'edFindReplace',
+        icon: 'search',
+        label: '页内查找与替换',
+        onClick: () => openEditorFindBar(true)
+      },
+      {
+        id: 'edOutline',
+        icon: 'outline',
+        label: '文档大纲',
+        onClick: () => openOutlineModal()
+      },
+      {
+        id: 'edHistory',
+        icon: 'history',
+        label: '历史版本',
+        onClick: () => openHistoryModal()
+      },
+      { sep: true },
+      {
         id: 'edPin',
         icon: 'pin',
         label: pinned ? '取消置顶' : '置顶便签',
@@ -1920,10 +2681,31 @@
   }
 
   // ===== 搜索浮层 =====
+  function updateSearchScopeUi() {
+    const scopeType = ui.viewScope.type;
+    const bar = $('searchScopeBar');
+    if (scopeType === 'folder') {
+      bar.classList.remove('hidden');
+      const folderLabel = ui.viewScope.path ? B.getBaseName(ui.viewScope.path) : '默认';
+      $('btnSearchScopeFolder').textContent = `当前文件夹（${folderLabel}）`;
+      $('btnSearchScopeAll').classList.toggle('active', ui.searchMode !== 'folder');
+      $('btnSearchScopeFolder').classList.toggle('active', ui.searchMode === 'folder');
+      $('searchScopeLabel').textContent =
+        ui.searchMode === 'folder'
+          ? `仅在「${folderLabel}」内搜索`
+          : '全局搜索（不含私密与回收站）';
+    } else if (scopeType === 'private') {
+      bar.classList.add('hidden');
+      $('searchScopeLabel').textContent = '私密区搜索（已解锁）';
+    } else {
+      bar.classList.add('hidden');
+      $('searchScopeLabel').textContent = '全局搜索（不含私密与回收站）';
+    }
+  }
+
   function openSearch() {
-    const scope = ui.viewScope.type === 'private' ? 'private' : 'global';
-    $('searchScopeLabel').textContent =
-      scope === 'private' ? '私密区搜索（已解锁）' : '全局搜索（不含私密与回收站）';
+    ui.searchMode = 'all';
+    updateSearchScopeUi();
     $('searchInput').value = '';
     $('searchResults').innerHTML = '';
     $('searchEmpty').classList.remove('hidden');
@@ -1934,7 +2716,8 @@
 
   function renderSearch() {
     const q = $('searchInput').value;
-    const scope = ui.viewScope.type === 'private' ? 'private' : 'global';
+    const scopeType = ui.viewScope.type;
+    updateSearchScopeUi();
     const resEl = $('searchResults');
     const emptyEl = $('searchEmpty');
     if (!q.trim()) {
@@ -1943,15 +2726,26 @@
       $('searchEmptyText').textContent = '输入关键词实时查找标题与正文';
       return;
     }
-    const list = B.searchNotes(q, scope);
+    let list;
+    if (scopeType === 'private') {
+      list = B.searchNotes(q, 'private');
+    } else if (scopeType === 'folder' && ui.searchMode === 'folder') {
+      list = B.searchNotes(q, 'folder', ui.viewScope.path || '');
+    } else {
+      list = B.searchNotes(q, 'global');
+    }
     if (!list.length) {
       resEl.innerHTML = '';
       emptyEl.classList.remove('hidden');
-      $('searchEmptyText').textContent = `未找到包含「${q.trim()}」的便签`;
+      $('searchEmptyText').textContent =
+        scopeType === 'folder' && ui.searchMode === 'folder'
+          ? `当前文件夹未找到包含「${q.trim()}」的便签`
+          : `未找到包含「${q.trim()}」的便签`;
       return;
     }
     emptyEl.classList.add('hidden');
-    resEl.innerHTML = list.map(n => renderNoteCardHtml(n, { highlightQuery: q, showFolder: scope === 'global' })).join('');
+    const showFolder = scopeType !== 'private' && !(scopeType === 'folder' && ui.searchMode === 'folder');
+    resEl.innerHTML = list.map(n => renderNoteCardHtml(n, { highlightQuery: q, showFolder })).join('');
     resEl.querySelectorAll('.note-card').forEach(card => {
       card.onclick = () => {
         const id = card.getAttribute('data-note-id');
@@ -2570,6 +3364,14 @@
     $('btnHomeBatchShare').onclick = () => enterBatchMode('share');
     $('btnCloseSearch').onclick = () => $('viewSearch').classList.add('hidden');
     $('searchInput').addEventListener('input', renderSearch);
+    $('btnSearchScopeAll').onclick = () => {
+      ui.searchMode = 'all';
+      renderSearch();
+    };
+    $('btnSearchScopeFolder').onclick = () => {
+      ui.searchMode = 'folder';
+      renderSearch();
+    };
 
     $('btnHomeMore').onclick = openHomeMoreMenu;
     $('popoverBackdrop').onclick = e => {
@@ -2707,11 +3509,101 @@
 
     // 编辑页
     $('btnEditorBack').onclick = closeEditor;
+    $('btnEditorPreview').onclick = () => toggleEditorPreview();
     $('btnEditorUndo').onclick = performUndo;
     $('btnEditorRedo').onclick = performRedo;
     $('btnEditorShare').onclick = openEditorShareSheet;
     $('btnEditorMore').onclick = openEditorMoreMenu;
     $('btnEditorFolderPick').onclick = pickFolderForActiveEditor;
+
+    // 页内查找替换条
+    $('editorFindInput').addEventListener('input', () => updateEditorFindMatches(false));
+    $('editorFindInput').addEventListener('keydown', e => {
+      if (e.key === 'Enter') {
+        e.preventDefault();
+        stepEditorFind(e.shiftKey ? -1 : 1);
+      }
+    });
+    $('btnFindPrev').onclick = () => stepEditorFind(-1);
+    $('btnFindNext').onclick = () => stepEditorFind(1);
+    $('btnFindToggleReplace').onclick = () => {
+      ui.findReplaceVisible = !ui.findReplaceVisible;
+      $('editorReplaceRow').classList.toggle('hidden', !ui.findReplaceVisible);
+      $('btnFindToggleReplace').classList.toggle('active', ui.findReplaceVisible);
+    };
+    $('btnFindClose').onclick = closeEditorFindBar;
+    $('btnReplaceOne').onclick = replaceCurrentMatch;
+    $('btnReplaceAll').onclick = replaceAllMatches;
+    $('editorBody').addEventListener('scroll', syncFindHighlightsScroll);
+
+    // 阅读视图：待办勾选直接回写原文本 + 长按段落复制纯文本
+    const previewEl = $('editorPreview');
+    previewEl.addEventListener('change', e => {
+      const cb = e.target.closest('.md-task-cb');
+      if (!cb || !ui.activeNote) return;
+      const idx = Number(cb.getAttribute('data-line-idx'));
+      const lines = $('editorBody').value.split(/\r?\n/);
+      if (Number.isNaN(idx) || idx < 0 || idx >= lines.length) return;
+      const updated = lines[idx].replace(/^(\s*[-*+]\s+\[)[ xX](\])/, `$1${cb.checked ? 'x' : ' '}$2`);
+      if (updated === lines[idx]) return;
+      maybeTakeInitialHistorySnapshot();
+      pushUndoSnapshot();
+      lines[idx] = updated;
+      $('editorBody').value = lines.join('\n');
+      ui.activeNote.content = $('editorBody').value;
+      pushUndoSnapshot();
+      updateEditorInfoBar();
+      scheduleAutoSave();
+      const wrap = document.querySelector('.editor-body-wrap');
+      const prevScroll = wrap ? wrap.scrollTop : 0;
+      renderEditorPreviewContent();
+      if (wrap) wrap.scrollTop = prevScroll;
+    });
+
+    let pvTimer = null;
+    let pvBlock = null;
+    let pvStartX = 0;
+    let pvStartY = 0;
+    const clearPvLongPress = () => {
+      clearTimeout(pvTimer);
+      pvTimer = null;
+      if (pvBlock) {
+        pvBlock.classList.remove('pressing');
+        pvBlock = null;
+      }
+    };
+    previewEl.addEventListener('pointerdown', e => {
+      if (e.button !== undefined && e.button !== 0) return;
+      if (e.target.closest('.md-task-cb, a')) return;
+      const block = e.target.closest('.md-copy-block');
+      if (!block) return;
+      clearPvLongPress();
+      pvBlock = block;
+      pvStartX = e.clientX;
+      pvStartY = e.clientY;
+      block.classList.add('pressing');
+      pvTimer = setTimeout(() => {
+        const target = pvBlock;
+        clearPvLongPress();
+        if (navigator.vibrate) try { navigator.vibrate(18); } catch (_) {}
+        openParagraphCopySheet(target);
+      }, 480);
+    });
+    previewEl.addEventListener('pointermove', e => {
+      if (pvTimer && Math.hypot(e.clientX - pvStartX, e.clientY - pvStartY) > 10) {
+        clearPvLongPress();
+      }
+    });
+    previewEl.addEventListener('pointerup', clearPvLongPress);
+    previewEl.addEventListener('pointercancel', clearPvLongPress);
+    previewEl.addEventListener('contextmenu', e => {
+      if (e.target.closest('.md-task-cb, a')) return;
+      const block = e.target.closest('.md-copy-block');
+      if (!block) return;
+      e.preventDefault();
+      clearPvLongPress();
+      openParagraphCopySheet(block);
+    });
 
     // 拆分工作台
     $('btnSplitBack').onclick = closeSplitView;
@@ -2733,18 +3625,23 @@
 
     const onEditorInput = () => {
       if (!ui.activeNote) return;
+      maybeTakeInitialHistorySnapshot();
       updateEditorInfoBar();
       scheduleAutoSave();
+      if (ui.findOpen) updateEditorFindMatches(true);
       clearTimeout(ui.undoTimer);
       ui.undoTimer = setTimeout(pushUndoSnapshot, 420);
     };
     $('editorTitle').addEventListener('input', onEditorInput);
     $('editorBody').addEventListener('input', onEditorInput);
 
-    // 快捷键 Ctrl+Z / Ctrl+Y
+    // 快捷键 Ctrl+Z / Ctrl+Y / Ctrl+F
     document.addEventListener('keydown', e => {
       if ($('viewEditor').classList.contains('hidden')) return;
-      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z' && !e.shiftKey) {
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'f') {
+        e.preventDefault();
+        openEditorFindBar(true);
+      } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z' && !e.shiftKey) {
         e.preventDefault();
         performUndo();
       } else if ((e.ctrlKey || e.metaKey) && (e.key.toLowerCase() === 'y' || (e.shiftKey && e.key.toLowerCase() === 'z'))) {
@@ -2999,6 +3896,10 @@
       return true;
     }
     if (!$('viewEditor').classList.contains('hidden')) {
+      if (ui.findOpen) {
+        closeEditorFindBar();
+        return true;
+      }
       closeEditor();
       return true;
     }
@@ -3594,6 +4495,60 @@
       };
       $('inPackOverwrite').onclick = () => run('overwrite');
       $('inPackMerge').onclick = () => run('merge');
+      return;
+    }
+
+    if (file.type === 'shared_text') {
+      const sharedBody = String(file.content || '').trim();
+      if (!sharedBody) return;
+      const sharedSubject = String(file.subject || '').trim();
+      const firstLine = sharedBody.split(/\r?\n/).find(l => l.trim()) || '';
+      const defaultTitle = (sharedSubject || firstLine.replace(/^#+\s*/, '').replace(/https?:\/\/\S+/g, '').trim() || '分享速记').slice(0, 32);
+      const preview = sharedBody.slice(0, 140) || '（空文本）';
+      showModal(
+        `<div class="dialog-card">
+          <h3 class="sheet-title">收到分享文本 / 链接</h3>
+          ${sharedSubject ? `<p class="dialog-msg" style="font-weight:600;color:var(--text-primary);margin:0">${escapeHtml(sharedSubject)}</p>` : ''}
+          <div class="path-code-box" style="max-height:110px;overflow-y:auto;font-family:inherit;white-space:pre-wrap;color:var(--text-body)">${escapeHtml(preview)}</div>
+          <div class="action-list">
+            <button class="action-item" id="shNewNote">
+              ${renderUiIcon('fileText', 17)}
+              <span><strong>新建一篇笔记</strong></span>
+            </button>
+            <button class="action-item" id="shAppendInbox">
+              ${renderUiIcon('plus', 17)}
+              <span><strong>追加到「灵感箱」末尾</strong>（自动带时间戳）</span>
+            </button>
+          </div>
+          <div class="dialog-actions">
+            <button class="pill-action-btn" id="shCancel">取消</button>
+          </div>
+        </div>`,
+        { center: true }
+      );
+      $('shCancel').onclick = closeModal;
+      $('shNewNote').onclick = () => {
+        const note = B.importSingleExternalMd(defaultTitle, sharedBody, '');
+        closeModal();
+        renderHome();
+        renderManager();
+        openEditor(note.id);
+        showToast(`已新建「${note.filename}」`);
+      };
+      $('shAppendInbox').onclick = () => {
+        const res = B.appendToInbox(sharedBody, sharedSubject);
+        closeModal();
+        renderHome();
+        renderManager();
+        if (res && res.note) {
+          openEditor(res.note.id);
+          setTimeout(() => {
+            const wrap = document.querySelector('.editor-body-wrap');
+            if (wrap) wrap.scrollTop = wrap.scrollHeight;
+          }, 80);
+          showToast(res.created ? '已创建「灵感箱」并写入时间戳内容' : '已追加到「灵感箱」末尾');
+        }
+      };
       return;
     }
 

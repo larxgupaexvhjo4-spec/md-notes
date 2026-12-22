@@ -37,6 +37,7 @@ public class LocalMdFilePlugin extends Plugin {
 
     public static final String ROOT_FOLDER_NAME = "MarkdownNotes";
     public static final String META_FILE_NAME = ".mdnotes_meta.json";
+    public static final String HISTORY_DIR_NAME = ".mdnotes_history";
     private final ExecutorService executor = Executors.newSingleThreadExecutor();
     private static volatile LocalMdFilePlugin activeInstance = null;
     private static volatile JSObject pendingIncoming = null;
@@ -346,6 +347,124 @@ public class LocalMdFilePlugin extends Plugin {
                 call.resolve(ret);
             } catch (Exception ex) {
                 call.reject("写入元数据失败: " + ex.getMessage());
+            }
+        });
+    }
+
+    private String sanitizeHistoryKey(String raw) {
+        if (raw == null) return "";
+        return raw.replaceAll("[^a-zA-Z0-9_-]", "");
+    }
+
+    @PluginMethod
+    public void saveHistorySnapshot(PluginCall call) {
+        final String safeKey = sanitizeHistoryKey(call.getString("noteKey", ""));
+        final String title = call.getString("title", "");
+        final String content = call.getString("content", "");
+        final long savedAt = call.getLong("savedAt", System.currentTimeMillis());
+        final int maxKeep = Math.max(1, call.getInt("maxKeep", 5));
+        if (safeKey.isEmpty()) {
+            call.reject("noteKey 不能为空");
+            return;
+        }
+        executor.execute(() -> {
+            try {
+                File histRoot = new File(getNotesRootDir(getContext()), HISTORY_DIR_NAME);
+                File noteHistDir = resolveSafeChild(histRoot, safeKey);
+                if (!noteHistDir.exists()) {
+                    //noinspection ResultOfMethodCallIgnored
+                    noteHistDir.mkdirs();
+                }
+                String snapId = String.valueOf(savedAt);
+                JSONObject obj = new JSONObject();
+                obj.put("id", snapId);
+                obj.put("savedAt", savedAt);
+                obj.put("title", title != null ? title : "");
+                obj.put("content", content != null ? content : "");
+                File outFile = new File(noteHistDir, snapId + ".json");
+                writeTextFile(outFile, obj.toString());
+
+                File[] files = noteHistDir.listFiles((d, name) -> name.endsWith(".json"));
+                int count = 0;
+                if (files != null) {
+                    Arrays.sort(files, (a, b) -> b.getName().compareTo(a.getName()));
+                    for (int i = maxKeep; i < files.length; i++) {
+                        //noinspection ResultOfMethodCallIgnored
+                        files[i].delete();
+                    }
+                    count = Math.min(files.length, maxKeep);
+                }
+
+                JSObject ret = new JSObject();
+                ret.put("ok", true);
+                ret.put("count", count);
+                call.resolve(ret);
+            } catch (Exception ex) {
+                call.reject("保存历史快照失败: " + ex.getMessage());
+            }
+        });
+    }
+
+    @PluginMethod
+    public void listHistorySnapshots(PluginCall call) {
+        final String safeKey = sanitizeHistoryKey(call.getString("noteKey", ""));
+        if (safeKey.isEmpty()) {
+            JSObject ret = new JSObject();
+            ret.put("ok", true);
+            ret.put("snapshots", new JSArray());
+            call.resolve(ret);
+            return;
+        }
+        executor.execute(() -> {
+            try {
+                File histRoot = new File(getNotesRootDir(getContext()), HISTORY_DIR_NAME);
+                File noteHistDir = resolveSafeChild(histRoot, safeKey);
+                JSArray arr = new JSArray();
+                if (noteHistDir.exists() && noteHistDir.isDirectory()) {
+                    File[] files = noteHistDir.listFiles((d, name) -> name.endsWith(".json"));
+                    if (files != null) {
+                        Arrays.sort(files, (a, b) -> b.getName().compareTo(a.getName()));
+                        for (File f : files) {
+                            try {
+                                String raw = readTextFile(f);
+                                JSONObject obj = new JSONObject(raw);
+                                JSObject item = new JSObject();
+                                item.put("id", obj.optString("id", f.getName().replaceFirst("\\.json$", "")));
+                                item.put("savedAt", obj.optLong("savedAt", f.lastModified()));
+                                item.put("title", obj.optString("title", ""));
+                                item.put("content", obj.optString("content", ""));
+                                arr.put(item);
+                            } catch (Exception ignored) {}
+                        }
+                    }
+                }
+                JSObject ret = new JSObject();
+                ret.put("ok", true);
+                ret.put("snapshots", arr);
+                call.resolve(ret);
+            } catch (Exception ex) {
+                call.reject("读取历史快照失败: " + ex.getMessage());
+            }
+        });
+    }
+
+    @PluginMethod
+    public void deleteHistoryForNote(PluginCall call) {
+        final String safeKey = sanitizeHistoryKey(call.getString("noteKey", ""));
+        executor.execute(() -> {
+            try {
+                if (!safeKey.isEmpty()) {
+                    File histRoot = new File(getNotesRootDir(getContext()), HISTORY_DIR_NAME);
+                    File noteHistDir = resolveSafeChild(histRoot, safeKey);
+                    if (noteHistDir.exists()) {
+                        deleteRecursive(noteHistDir);
+                    }
+                }
+                JSObject ret = new JSObject();
+                ret.put("ok", true);
+                call.resolve(ret);
+            } catch (Exception ex) {
+                call.reject("清理历史快照失败: " + ex.getMessage());
             }
         });
     }

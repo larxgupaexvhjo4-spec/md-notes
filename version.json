@@ -1,19 +1,21 @@
 {
-  "version": "1.4.0",
-  "versionCode": 5,
-  "publishedAt": "2026-12-22T12:30:00.000Z",
+  "version": "1.5.0",
+  "versionCode": 6,
+  "publishedAt": "2026-12-22T14:20:00.000Z",
   "forceUpdate": false,
   "notes": [
-    "新增笔记「拆分」功能：一篇笔记可自由拆成任意多篇，长按单篇或编辑页右上角 ⋮ 即可进入",
-    "拆分工作台支持轻点任意两行缝隙插入/取消拆分线，以及按 ## 标题 / # 标题 / --- 分隔线 / 空行一键预切",
-    "确认页自动提取 # 标题作为每篇标题可逐篇修改，可选正文移除标题首行（与「合体」完美互逆），并提供默认关闭的「拆分后将原笔记移入最近删除」开关"
+    "新增单键「纯净阅读视图」：编辑页顶栏 1 颗图标秒切渲染 Markdown（标题/加粗/列表/引用/表格/待办直接勾选回写），长按任意段落可复制剔除符号的纯文本直粘微信",
+    "新增「历史快照防误删」：首次修改已有笔记前静默存入隐藏目录 .mdnotes_history/（单篇滚动保留最近 5 份，不污染原文件与列表），右上角 ⋮ 可预览并一键恢复",
+    "补齐系统「分享文本到 md笔记」：复用 ACTION_SEND 通道接收其他 App 文本/链接，弹窗二选一新建笔记或追加到「灵感箱」末尾（自动带时间戳）",
+    "搜索体验升级：结果卡片直接截取并暖黄 #F5A623 高亮关键词所在行，搜索栏下方新增「全部 / 当前文件夹」切换胶囊",
+    "编辑页右上角 ⋮ 新增「页内查找与替换」（暖黄高亮/上下跳转/单替/全替）与「文档大纲」（自动抓取 # / ## / ### 点击跳转）"
   ],
-  "apkUrl": "https://github.com/larxgupaexvhjo4-spec/md-notes/releases/download/v1.4.0/MdNotes-v1.4.0.apk",
+  "apkUrl": "https://github.com/larxgupaexvhjo4-spec/md-notes/releases/download/v1.5.0/MdNotes-v1.5.0.apk",
   "apkUrls": [
-    "https://hk.gh-proxy.org/https://github.com/larxgupaexvhjo4-spec/md-notes/releases/download/v1.4.0/MdNotes-v1.4.0.apk",
-    "https://gh-proxy.org/https://github.com/larxgupaexvhjo4-spec/md-notes/releases/download/v1.4.0/MdNotes-v1.4.0.apk",
-    "https://gh-proxy.com/https://github.com/larxgupaexvhjo4-spec/md-notes/releases/download/v1.4.0/MdNotes-v1.4.0.apk",
-    "https://ghproxy.net/https://github.com/larxgupaexvhjo4-spec/md-notes/releases/download/v1.4.0/MdNotes-v1.4.0.apk",
-    "https://github.com/larxgupaexvhjo4-spec/md-notes/releases/download/v1.4.0/MdNotes-v1.4.0.apk"
+    "https://hk.gh-proxy.org/https://github.com/larxgupaexvhjo4-spec/md-notes/releases/download/v1.5.0/MdNotes-v1.5.0.apk",
+    "https://gh-proxy.org/https://github.com/larxgupaexvhjo4-spec/md-notes/releases/download/v1.5.0/MdNotes-v1.5.0.apk",
+    "https://gh-proxy.com/https://github.com/larxgupaexvhjo4-spec/md-notes/releases/download/v1.5.0/MdNotes-v1.5.0.apk",
+    "https://ghproxy.net/https://github.com/larxgupaexvhjo4-spec/md-notes/releases/download/v1.5.0/MdNotes-v1.5.0.apk",
+    "https://github.com/larxgupaexvhjo4-spec/md-notes/releases/download/v1.5.0/MdNotes-v1.5.0.apk"
   ]
 }

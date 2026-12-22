@@ -93,6 +93,10 @@
         </div>
         <button class="pill-action-btn" id="btnCloseSearch">取消</button>
       </div>
+      <div class="search-scope-bar hidden" id="searchScopeBar">
+        <button class="search-scope-pill active" id="btnSearchScopeAll" data-search-scope="all" type="button">全部</button>
+        <button class="search-scope-pill" id="btnSearchScopeFolder" data-search-scope="folder" type="button">当前文件夹</button>
+      </div>
       <div class="scroll-area" id="searchScroll">
         <div class="section-label">
           <span id="searchScopeLabel">全局搜索（不含私密与回收站）</span>
@@ -178,6 +182,7 @@
           <button class="circle-btn" id="btnEditorBack" aria-label="返回"></button>
         </div>
         <div class="topbar-right">
+          <button class="circle-btn" id="btnEditorPreview" aria-label="纯净阅读视图"></button>
           <button class="circle-btn" id="btnEditorUndo" aria-label="撤销" disabled></button>
           <button class="circle-btn" id="btnEditorRedo" aria-label="重做" disabled></button>
           <button class="circle-btn" id="btnEditorShare" aria-label="分享"></button>
@@ -193,9 +198,32 @@
           <span id="editorFolderName">默认</span>
         </button>
       </div>
+      <div class="editor-find-bar hidden" id="editorFindBar">
+        <div class="find-row">
+          <div class="find-input-wrap">
+            <input type="text" id="editorFindInput" placeholder="页内查找关键词…" autocomplete="off">
+            <span class="find-count" id="editorFindCount">0/0</span>
+          </div>
+          <button class="find-icon-btn" id="btnFindPrev" aria-label="上一个" type="button"></button>
+          <button class="find-icon-btn" id="btnFindNext" aria-label="下一个" type="button"></button>
+          <button class="find-icon-btn" id="btnFindToggleReplace" aria-label="展开替换" type="button"></button>
+          <button class="find-icon-btn" id="btnFindClose" aria-label="关闭查找" type="button"></button>
+        </div>
+        <div class="find-row hidden" id="editorReplaceRow">
+          <div class="find-input-wrap">
+            <input type="text" id="editorReplaceInput" placeholder="替换为…" autocomplete="off">
+          </div>
+          <button class="find-pill-btn" id="btnReplaceOne" type="button">替换</button>
+          <button class="find-pill-btn primary" id="btnReplaceAll" type="button">全部</button>
+        </div>
+      </div>
       <div class="editor-body-wrap">
         <input type="text" class="editor-title-input" id="editorTitle" placeholder="标题（同步为 .md 文件名）" autocomplete="off">
-        <textarea class="editor-textarea" id="editorBody" placeholder="开始记录纯文本 Markdown（#、**、>、- 原样显示）…"></textarea>
+        <div class="editor-textarea-box" id="editorTextareaBox">
+          <div class="editor-find-highlights hidden" id="editorFindHighlights" aria-hidden="true"></div>
+          <textarea class="editor-textarea" id="editorBody" placeholder="开始记录纯文本 Markdown（#、**、>、- 原样显示）…"></textarea>
+        </div>
+        <div class="editor-preview hidden" id="editorPreview"></div>
       </div>
     </section>
 
@@ -325,7 +353,7 @@
           <button class="settings-row" id="btnCheckUpdate">
             <div class="settings-row-label">
               <strong>检查版本更新</strong>
-              <span id="versionLabel">当前版本 v1.0.0（预览版模拟环境）</span>
+              <span id="versionLabel">当前版本 v1.5.0（预览版模拟环境）</span>
             </div>
             <span class="tree-chevron" id="chevUpdate"></span>
           </button>
@@ -361,8 +389,8 @@
   </div>
 
   <script>
-    const APP_VERSION = '1.4.0';
-    const APP_VERSION_CODE = 5;
+    const APP_VERSION = '1.5.0';
+    const APP_VERSION_CODE = 6;
   </script>
   <script src="js/data.js"></script>
   <script src="js/fs-bridge.js"></script>

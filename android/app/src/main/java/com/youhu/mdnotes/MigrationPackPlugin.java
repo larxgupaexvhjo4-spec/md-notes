@@ -223,6 +223,7 @@ public class MigrationPackPlugin extends Plugin {
         byte[] buf = new byte[16 * 1024];
 
         for (File f : children) {
+            if (".mdnotes_history".equals(f.getName())) continue;
             String rel = f.getAbsolutePath().substring(rootPath.length()).replace(File.separatorChar, '/');
             if (rel.startsWith("/")) rel = rel.substring(1);
             if (rel.isEmpty()) continue;

@@ -70,25 +70,34 @@ public class MainActivity extends BridgeActivity {
 
         final Uri uri;
         final String sharedText;
+        final String sharedSubject;
         if (Intent.ACTION_VIEW.equals(action)) {
             uri = intent.getData();
             sharedText = null;
+            sharedSubject = null;
         } else {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
                 uri = intent.getParcelableExtra(Intent.EXTRA_STREAM, Uri.class);
             } else {
                 uri = intent.getParcelableExtra(Intent.EXTRA_STREAM);
             }
-            sharedText = intent.getStringExtra(Intent.EXTRA_TEXT);
+            String txt = intent.getStringExtra(Intent.EXTRA_TEXT);
+            if (txt == null || txt.trim().isEmpty()) {
+                CharSequence htmlTxt = intent.getCharSequenceExtra(Intent.EXTRA_HTML_TEXT);
+                if (htmlTxt != null) txt = htmlTxt.toString();
+            }
+            sharedText = txt;
+            String subj = intent.getStringExtra(Intent.EXTRA_SUBJECT);
+            sharedSubject = subj != null ? subj.trim() : "";
         }
 
         if (uri == null) {
             if (sharedText != null && !sharedText.trim().isEmpty()) {
                 JSObject payload = new JSObject();
                 payload.put("id", UUID.randomUUID().toString());
-                payload.put("type", "md");
-                payload.put("name", "分享文本_" + System.currentTimeMillis() + ".md");
-                payload.put("content", sharedText);
+                payload.put("type", "shared_text");
+                payload.put("subject", sharedSubject != null ? sharedSubject : "");
+                payload.put("content", sharedText.trim());
                 LocalMdFilePlugin.deliverIncomingFile(payload);
             }
             return;
