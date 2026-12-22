@@ -219,6 +219,39 @@
     return res && res.saved ? res.saved : null;
   }
 
+  // 单篇笔记拆分为任意 N 篇（落在原笔记同文件夹 / 私密区；可选将原笔记移入最近删除）
+  function splitNote(sourceNoteId, parts, opts = {}) {
+    const src = state.notes.find(n => n.id === sourceNoteId);
+    if (!src || !Array.isArray(parts) || parts.length < 2) return [];
+    const validParts = parts.filter(p => p && ((p.title || '').trim() || (p.content || '').trim()));
+    if (validParts.length < 2) return [];
+
+    const zone = src.zone === 'private' ? 'private' : 'normal';
+    const folderPath = zone === 'normal' ? (src.folderPath || '') : '';
+    if (zone === 'normal') ensureFolderChain(folderPath);
+
+    // 先移走原稿，避免沿用原标题的分篇被追加 (1) 后缀
+    if (opts.moveOriginalToTrash) moveNoteToTrash(src.id);
+
+    const baseNow = Date.now();
+    const created = [];
+    validParts.forEach((part, idx) => {
+      const draft = createDraftNote(folderPath, zone);
+      draft.title = (part.title || '').trim() || makeUntitledName();
+      draft.content = part.content || '';
+      const res = saveNote(draft);
+      if (res && res.saved) {
+        // 时间戳错开：首页按时间倒序时第 1 篇排最前
+        const ts = baseNow + (validParts.length - 1 - idx);
+        res.saved.createdAt = ts;
+        res.saved.updatedAt = ts;
+        created.push(res.saved);
+      }
+    });
+    persist();
+    return created;
+  }
+
   function pad2(n) {
     return String(n).padStart(2, '0');
   }
@@ -1186,6 +1219,7 @@
     importRawMdFileObjects,
     importSingleExternalMd,
     mergeNotes,
+    splitNote,
     consumePendingIncomingFile,
     exportMdPack,
     exportMdPackNative,

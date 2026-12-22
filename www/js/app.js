@@ -27,7 +27,11 @@
     longPressTimer: null,
     longPressFired: false,
     toastTimer: null,
-    handledIncomingIds: new Set()
+    handledIncomingIds: new Set(),
+    splitNoteId: null,
+    splitLines: [],
+    splitCuts: new Set(),
+    splitStripHr: false
   };
 
   const $ = id => document.getElementById(id);
@@ -160,6 +164,7 @@
     $('btnEditorRedo').innerHTML = renderUiIcon('redo', 18);
     $('btnEditorShare').innerHTML = renderUiIcon('share', 18);
     $('btnEditorMore').innerHTML = renderUiIcon('more', 20);
+    $('btnSplitBack').innerHTML = renderUiIcon('back', 20);
 
     $('btnCloseSettings').innerHTML = renderUiIcon('back', 20);
     $('chevPattern').innerHTML = renderUiIcon('chevronRight', 16);
@@ -667,6 +672,9 @@
           <button class="action-item" id="actMerge">
             <span class="action-item-left">${renderUiIcon('merge', 18)}<span>合体（合并多篇笔记）</span></span>
           </button>
+          <button class="action-item" id="actSplit">
+            <span class="action-item-left">${renderUiIcon('split', 18)}<span>拆分（分成多篇笔记）</span></span>
+          </button>
           <button class="action-item" id="actMove">
             <span class="action-item-left">${renderUiIcon('folder', 18)}<span>移动到文件夹</span></span>
           </button>
@@ -697,6 +705,10 @@
       closeModal();
       enterBatchMode('merge', [noteId]);
       showToast('已预选第 1 篇，请继续选择要合体的笔记');
+    };
+    $('actSplit').onclick = () => {
+      closeModal();
+      openSplitView(noteId);
     };
     $('actMove').onclick = () => {
       closeModal();
@@ -1811,6 +1823,18 @@
         onClick: () => pickFolderForActiveEditor()
       },
       {
+        id: 'edSplit',
+        icon: 'split',
+        label: '拆分此笔记（分成多篇）',
+        onClick: () => {
+          if (!note) {
+            showToast('请先输入内容再拆分');
+            return;
+          }
+          openSplitView(note.id);
+        }
+      },
+      {
         id: 'edPrivate',
         icon: isPrivate ? 'unlock' : 'lock',
         label: isPrivate ? '移出私密便签' : '移入私密便签',
@@ -2689,6 +2713,24 @@
     $('btnEditorMore').onclick = openEditorMoreMenu;
     $('btnEditorFolderPick').onclick = pickFolderForActiveEditor;
 
+    // 拆分工作台
+    $('btnSplitBack').onclick = closeSplitView;
+    $('btnSplitNext').onclick = openSplitConfirmModal;
+    $('btnSplitAutoH2').onclick = () => applySplitPreset('h2');
+    $('btnSplitAutoH1').onclick = () => applySplitPreset('h1');
+    $('btnSplitAutoHr').onclick = () => applySplitPreset('hr');
+    $('btnSplitAutoBlank').onclick = () => applySplitPreset('blank');
+    $('btnSplitClear').onclick = () => applySplitPreset('clear');
+    $('splitLinesList').addEventListener('click', e => {
+      const btn = e.target.closest('[data-cut-idx]');
+      if (!btn) return;
+      const idx = Number(btn.getAttribute('data-cut-idx'));
+      if (!idx) return;
+      if (ui.splitCuts.has(idx)) ui.splitCuts.delete(idx);
+      else ui.splitCuts.add(idx);
+      renderSplitLines();
+    });
+
     const onEditorInput = () => {
       if (!ui.activeNote) return;
       updateEditorInfoBar();
@@ -2932,6 +2974,7 @@
   function canGoBack() {
     if (!$('popoverBackdrop').classList.contains('hidden')) return true;
     if (!$('modalBackdrop').classList.contains('hidden')) return true;
+    if (!$('viewSplit').classList.contains('hidden')) return true;
     if (!$('viewEditor').classList.contains('hidden')) return true;
     if (!$('viewSearch').classList.contains('hidden')) return true;
     if (!$('viewSettings').classList.contains('hidden')) return true;
@@ -2949,6 +2992,10 @@
     }
     if (!$('modalBackdrop').classList.contains('hidden')) {
       closeModal();
+      return true;
+    }
+    if (!$('viewSplit').classList.contains('hidden')) {
+      closeSplitView();
       return true;
     }
     if (!$('viewEditor').classList.contains('hidden')) {
@@ -3009,7 +3056,7 @@
     shell.addEventListener('pointerdown', e => {
       if (e.button !== undefined && e.button !== 0) return;
       if (!canGoBack()) return;
-      if (e.target.closest('input[type="range"], .pattern-pad')) return;
+      if (e.target.closest('input[type="range"], .pattern-pad, .split-toolbar')) return;
       const rect = shell.getBoundingClientRect();
       const relX = e.clientX - rect.left;
       let side = null;
@@ -3181,6 +3228,247 @@
     };
 
     renderOrderList();
+  }
+
+  // ===== 笔记拆分工作台（点行自由插刀 + 一键预切，拆成任意篇） =====
+  const SPLIT_HR_RE = /^(-{3,}|\*{3,}|_{3,})$/;
+
+  function trimBlankEdges(arr, alsoHr = false) {
+    const out = arr.slice();
+    const isEdge = l => !l.trim() || (alsoHr && SPLIT_HR_RE.test(l.trim()));
+    while (out.length && isEdge(out[0])) out.shift();
+    while (out.length && isEdge(out[out.length - 1])) out.pop();
+    return out;
+  }
+
+  function openSplitView(noteId) {
+    const note = B.getNoteById(noteId);
+    if (!note) return;
+    const raw = String(note.content || '').replace(/\r\n?/g, '\n');
+    if (!raw.trim()) {
+      showToast('空白笔记无法拆分');
+      return;
+    }
+    const lines = trimBlankEdges(raw.split('\n'));
+    if (lines.length < 2) {
+      showToast('当前笔记只有 1 行，请先换行分段后再拆分');
+      return;
+    }
+    ui.splitNoteId = note.id;
+    ui.splitLines = lines;
+    ui.splitCuts = new Set();
+    ui.splitStripHr = false;
+    $('splitViewTitle').textContent = '拆分笔记';
+    $('viewSplit').classList.remove('hidden');
+    $('splitLinesScroll').scrollTop = 0;
+    renderSplitLines();
+  }
+
+  function closeSplitView() {
+    $('viewSplit').classList.add('hidden');
+    ui.splitNoteId = null;
+    ui.splitLines = [];
+    ui.splitCuts.clear();
+    ui.splitStripHr = false;
+  }
+
+  function computeSplitSegments() {
+    const total = ui.splitLines.length;
+    const cuts = [...ui.splitCuts].filter(c => c >= 1 && c < total).sort((a, b) => a - b);
+    const bounds = [0, ...cuts, total];
+    const segs = [];
+    for (let k = 0; k < bounds.length - 1; k++) {
+      const seg = trimBlankEdges(ui.splitLines.slice(bounds[k], bounds[k + 1]), ui.splitStripHr);
+      if (!seg.length) continue;
+      const text = seg.join('\n');
+      const m = seg[0].trim().match(/^(#{1,6})\s+(.+?)\s*#*$/);
+      const detectedHeading = m ? m[2].trim() : null;
+      const bodyWithoutHeading = m ? trimBlankEdges(seg.slice(1)).join('\n') : text;
+      segs.push({ detectedHeading, bodyWithHeading: text, bodyWithoutHeading });
+    }
+    return segs;
+  }
+
+  function renderSplitLines() {
+    const scroller = $('splitLinesScroll');
+    const prevScroll = scroller.scrollTop;
+    const count = computeSplitSegments().length;
+    const nextBtn = $('btnSplitNext');
+    nextBtn.disabled = count < 2;
+    nextBtn.textContent = count < 2 ? '下一步 (1篇)' : `下一步 (${count}篇)`;
+
+    let partNum = 1;
+    let html = '<div class="split-part-banner">第 1 篇</div>';
+    const total = ui.splitLines.length;
+    ui.splitLines.forEach((line, i) => {
+      const blank = !line.trim();
+      html += `<div class="split-line-row ${blank ? 'is-blank' : ''}">
+        <span class="split-line-num">${i + 1}</span>
+        <span class="split-line-text">${blank ? '（空行）' : escapeHtml(line)}</span>
+      </div>`;
+      if (i < total - 1) {
+        const cutIdx = i + 1;
+        const active = ui.splitCuts.has(cutIdx);
+        if (active) partNum++;
+        html += `<button type="button" class="split-cut-slot ${active ? 'active' : ''}" data-cut-idx="${cutIdx}" aria-label="${active ? '取消此处拆分线' : '在此处插入拆分线'}">
+          <span class="split-cut-line"></span>
+          <span class="split-cut-pill">${active ? `拆分 · 第 ${partNum} 篇开始 ×` : '+'}</span>
+        </button>`;
+      }
+    });
+    $('splitLinesList').innerHTML = html;
+    scroller.scrollTop = prevScroll;
+  }
+
+  function applySplitPreset(mode) {
+    if (mode === 'clear') {
+      ui.splitCuts.clear();
+      ui.splitStripHr = false;
+      renderSplitLines();
+      showToast('已清空全部拆分线');
+      return;
+    }
+    const lines = ui.splitLines;
+    const nextCuts = new Set();
+    const isContent = (l, skipHr) => {
+      const t = l.trim();
+      return !!t && !(skipHr && SPLIT_HR_RE.test(t));
+    };
+    const hasBefore = (i, skipHr = false) => lines.slice(0, i).some(l => isContent(l, skipHr));
+    const hasAfter = (i, skipHr = false) => lines.slice(i + 1).some(l => isContent(l, skipHr));
+    let stripHr = false;
+    let emptyMsg = '';
+
+    if (mode === 'h2') {
+      lines.forEach((l, i) => {
+        if (i > 0 && /^##\s+\S/.test(l.trim()) && hasBefore(i)) nextCuts.add(i);
+      });
+      emptyMsg = '未检测到可拆分的 ## 二级标题';
+    } else if (mode === 'h1') {
+      lines.forEach((l, i) => {
+        if (i > 0 && /^#\s+\S/.test(l.trim()) && hasBefore(i)) nextCuts.add(i);
+      });
+      emptyMsg = '未检测到可拆分的 # 一级标题';
+    } else if (mode === 'hr') {
+      stripHr = true;
+      lines.forEach((l, i) => {
+        if (SPLIT_HR_RE.test(l.trim()) && hasBefore(i, true) && hasAfter(i, true)) nextCuts.add(i);
+      });
+      emptyMsg = '未检测到可拆分的 --- 分隔线';
+    } else if (mode === 'blank') {
+      for (let i = 1; i < lines.length; i++) {
+        if (lines[i].trim() && !lines[i - 1].trim() && hasBefore(i)) nextCuts.add(i);
+      }
+      emptyMsg = '未检测到可拆分的空行段落';
+    }
+
+    if (!nextCuts.size) {
+      showToast(emptyMsg);
+      return;
+    }
+    ui.splitCuts = nextCuts;
+    ui.splitStripHr = stripHr;
+    renderSplitLines();
+    showToast(`已预切为 ${computeSplitSegments().length} 篇，可点缝隙继续增删微调`, 2400);
+  }
+
+  function openSplitConfirmModal() {
+    const src = B.getNoteById(ui.splitNoteId);
+    const segs = computeSplitSegments();
+    if (!src || segs.length < 2) {
+      showToast('请至少切出 2 篇有内容的笔记');
+      return;
+    }
+    const baseTitle = (src.title || (src.filename || '').replace(/\.md$/i, '') || '未命名').trim();
+    const hasDetectedHeading = segs.some(s => !!s.detectedHeading);
+    let stripHeading = hasDetectedHeading;
+    let trashOriginal = false;
+    const fallbackTitle = idx => `${baseTitle} (${idx + 1})`;
+    const titles = segs.map((s, idx) => (s.detectedHeading || fallbackTitle(idx)).slice(0, 80));
+    const getContent = s => (stripHeading && s.detectedHeading ? s.bodyWithoutHeading : s.bodyWithHeading);
+    const previewOf = s => {
+      const first = getContent(s).split('\n').find(l => l.trim());
+      return first ? first.trim() : '（仅标题，无正文）';
+    };
+
+    showModal(
+      `<div class="sheet">
+        <div class="sheet-handle"></div>
+        <div class="sheet-header">
+          <h3 class="sheet-title">拆分为 ${segs.length} 篇笔记</h3>
+          <button class="pill-action-btn" id="spCancel">返回微调</button>
+        </div>
+        <div>
+          <div class="picker-section-title">每篇标题（自动提取 # 标题，可直接修改）</div>
+          <div class="split-confirm-list" id="splitConfirmList">
+            ${segs.map((s, idx) => `
+              <div class="split-confirm-item">
+                <span class="merge-idx">${idx + 1}</span>
+                <div class="split-confirm-main">
+                  <input type="text" class="split-part-title-input" data-sp-idx="${idx}" value="${escapeHtml(titles[idx])}" placeholder="第 ${idx + 1} 篇标题" maxlength="80" autocomplete="off">
+                  <div class="split-part-preview" data-sp-preview="${idx}">${escapeHtml(previewOf(s))}</div>
+                </div>
+              </div>
+            `).join('')}
+          </div>
+        </div>
+        ${hasDetectedHeading ? `
+          <div class="share-merge-row">
+            <span>正文移除用作标题的 # / ## 首行</span>
+            <button class="toggle on" id="toggleSplitStripHeading" role="switch" aria-checked="true" aria-label="正文移除标题首行"></button>
+          </div>
+        ` : ''}
+        <div class="share-merge-row">
+          <span>拆分后将原笔记移入最近删除</span>
+          <button class="toggle" id="toggleSplitTrash" role="switch" aria-checked="false" aria-label="拆分后移入最近删除"></button>
+        </div>
+        <button class="batch-share-primary" id="btnConfirmSplit">${renderUiIcon('split', 18)}<span>确认拆分为 ${segs.length} 篇</span></button>
+      </div>`
+    );
+
+    document.querySelectorAll('#splitConfirmList [data-sp-idx]').forEach(input => {
+      input.addEventListener('input', () => {
+        titles[Number(input.getAttribute('data-sp-idx'))] = input.value;
+      });
+    });
+    if ($('toggleSplitStripHeading')) {
+      $('toggleSplitStripHeading').onclick = () => {
+        stripHeading = !stripHeading;
+        $('toggleSplitStripHeading').classList.toggle('on', stripHeading);
+        $('toggleSplitStripHeading').setAttribute('aria-checked', String(stripHeading));
+        document.querySelectorAll('#splitConfirmList [data-sp-preview]').forEach(el => {
+          el.textContent = previewOf(segs[Number(el.getAttribute('data-sp-preview'))]);
+        });
+      };
+    }
+    $('toggleSplitTrash').onclick = () => {
+      trashOriginal = !trashOriginal;
+      $('toggleSplitTrash').classList.toggle('on', trashOriginal);
+      $('toggleSplitTrash').setAttribute('aria-checked', String(trashOriginal));
+    };
+    $('spCancel').onclick = closeModal;
+    $('btnConfirmSplit').onclick = () => {
+      const finalParts = segs.map((s, idx) => ({
+        title: (titles[idx] || '').trim() || fallbackTitle(idx),
+        content: getContent(s)
+      }));
+      const created = B.splitNote(src.id, finalParts, { moveOriginalToTrash: trashOriginal });
+      closeModal();
+      closeSplitView();
+      if (!$('viewEditor').classList.contains('hidden')) {
+        clearTimeout(ui.saveTimer);
+        clearTimeout(ui.undoTimer);
+        ui.activeNote = null;
+        $('viewEditor').classList.add('hidden');
+      }
+      renderHome();
+      renderManager();
+      if (created.length) {
+        showToast(`已拆分为 ${created.length} 篇笔记${trashOriginal ? '（原稿已移入回收站）' : ''}`, 2400);
+      } else {
+        showToast('拆分失败：至少需要 2 篇有内容的笔记');
+      }
+    };
   }
 
   // ===== 接收外部 App / 微信「用其他应用打开」的 .mdpack / .md / Word 等文档 =====

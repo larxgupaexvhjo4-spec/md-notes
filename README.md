@@ -9,11 +9,11 @@
   - 备用（CDN 加速）：https://cdn.jsdelivr.net/gh/larxgupaexvhjo4-spec/md-notes@main/www/index.html
 - **安卓 APK 下载页（GitHub Release）**：
   - https://github.com/larxgupaexvhjo4-spec/md-notes/releases/latest
-- **国内免梯子直连下载 APK（v1.3.0）**：
-  - https://hk.gh-proxy.org/https://github.com/larxgupaexvhjo4-spec/md-notes/releases/download/v1.3.0/MdNotes-v1.3.0.apk
-  - https://gh-proxy.org/https://github.com/larxgupaexvhjo4-spec/md-notes/releases/download/v1.3.0/MdNotes-v1.3.0.apk
-  - https://gh-proxy.com/https://github.com/larxgupaexvhjo4-spec/md-notes/releases/download/v1.3.0/MdNotes-v1.3.0.apk
-  - https://ghproxy.net/https://github.com/larxgupaexvhjo4-spec/md-notes/releases/download/v1.3.0/MdNotes-v1.3.0.apk
+- **国内免梯子直连下载 APK（v1.4.0）**：
+  - https://hk.gh-proxy.org/https://github.com/larxgupaexvhjo4-spec/md-notes/releases/download/v1.4.0/MdNotes-v1.4.0.apk
+  - https://gh-proxy.org/https://github.com/larxgupaexvhjo4-spec/md-notes/releases/download/v1.4.0/MdNotes-v1.4.0.apk
+  - https://gh-proxy.com/https://github.com/larxgupaexvhjo4-spec/md-notes/releases/download/v1.4.0/MdNotes-v1.4.0.apk
+  - https://ghproxy.net/https://github.com/larxgupaexvhjo4-spec/md-notes/releases/download/v1.4.0/MdNotes-v1.4.0.apk
 
 ## 核心特性
 
@@ -21,6 +21,7 @@
 - **极简纯文本编辑**：无底部工具栏、不渲染富文本隐藏符号；支持撤销/重做、信息栏点夹快移、每字防抖 + 生命周期强存、查看文件路径一键复制。
 - **多层树形分组**：12 色 × 21 图标自定义；「管理」模式支持置顶/编辑/移动及「取消」回滚；长按自由拖动排序/拖入嵌套/回根目录；向下展开显示子文件夹与便签标题。
 - **批量分享（无下载）**：顶栏一键进入批量编辑或批量分享（右侧顺序：`全选 · 取消 · 完成`）；支持每篇独立图片 / 合并长图 / `.md` 原文件 / 纯文本直连分享至微信等其他 App。
+- **笔记合体与拆分**：多篇按顺序「合体」（`## 标题` 分隔）；单篇可「拆分」成任意多篇（点行自由插刀 + 按 `##` / `#` / `---` / 空行一键预切，自动提取标题）。
 - **隐私与换机**：3×3 九宫格手势密码 + 系统指纹/面容锁（切后台 30 秒自动锁定）；30 天回收站自动清理；自由浏览手机目录扫描导入 `.md`；`.mdpack` 单文件全量打包微信换机迁移。
 - **手势与更新**：屏幕左右边缘侧滑返回上一步（带暖黄指示条）；固定签名 Release APK，后续覆盖升级不丢本地数据，应用内多镜像免翻墙自动检测更新。
 

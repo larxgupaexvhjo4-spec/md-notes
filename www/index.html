@@ -199,6 +199,30 @@
       </div>
     </section>
 
+    <!-- 4.5. 笔记拆分工作台（点行自由插刀，拆成任意篇） -->
+    <section class="view view-split hidden" id="viewSplit">
+      <header class="topbar">
+        <div class="topbar-left">
+          <button class="circle-btn" id="btnSplitBack" aria-label="取消拆分"></button>
+          <span class="topbar-title" id="splitViewTitle">拆分笔记</span>
+        </div>
+        <div class="topbar-right">
+          <button class="pill-action-btn compact primary" id="btnSplitNext" disabled>下一步 (1篇)</button>
+        </div>
+      </header>
+      <div class="split-toolbar" id="splitToolbar">
+        <button class="split-chip" id="btnSplitAutoH2" type="button">按 ## 标题</button>
+        <button class="split-chip" id="btnSplitAutoH1" type="button">按 # 标题</button>
+        <button class="split-chip" id="btnSplitAutoHr" type="button">按 --- 线</button>
+        <button class="split-chip" id="btnSplitAutoBlank" type="button">按空行</button>
+        <button class="split-chip ghost" id="btnSplitClear" type="button">清空切点</button>
+      </div>
+      <div class="split-hint-bar" id="splitHintBar">轻点任意两行之间的缝隙插入或取消拆分线，想分几篇就切几刀</div>
+      <main class="scroll-area split-lines-scroll" id="splitLinesScroll">
+        <div class="split-lines-list" id="splitLinesList"></div>
+      </main>
+    </section>
+
     <!-- 5. 设置页 -->
     <section class="view view-settings hidden" id="viewSettings">
       <header class="topbar">
@@ -337,8 +361,8 @@
   </div>
 
   <script>
-    const APP_VERSION = '1.3.0';
-    const APP_VERSION_CODE = 4;
+    const APP_VERSION = '1.4.0';
+    const APP_VERSION_CODE = 5;
   </script>
   <script src="js/data.js"></script>
   <script src="js/fs-bridge.js"></script>

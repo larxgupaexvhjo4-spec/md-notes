@@ -84,7 +84,8 @@
     fileText: '<path d="M6 3h8l5 5v12a1 1 0 01-1 1H6a1 1 0 01-1-1V4a1 1 0 011-1z"/><path d="M14 3v5h5M8 13h8M8 17h5"/>',
     folderOpen: '<path d="M3 7a2 2 0 012-2h4l2 2h8a2 2 0 012 2v1"/><path d="M3 18.5L5.2 11a1.5 1.5 0 011.4-1H21l-2.2 8.2a1.5 1.5 0 01-1.5 1.1H4.5A1.5 1.5 0 013 18.5z"/>',
     drag: '<circle cx="9" cy="6" r="1.2" fill="currentColor" stroke="none"/><circle cx="15" cy="6" r="1.2" fill="currentColor" stroke="none"/><circle cx="9" cy="12" r="1.2" fill="currentColor" stroke="none"/><circle cx="15" cy="12" r="1.2" fill="currentColor" stroke="none"/><circle cx="9" cy="18" r="1.2" fill="currentColor" stroke="none"/><circle cx="15" cy="18" r="1.2" fill="currentColor" stroke="none"/>',
-    merge: '<rect x="3" y="4" width="7.5" height="10" rx="1.5"/><rect x="13.5" y="4" width="7.5" height="10" rx="1.5"/><path d="M6.8 14v2.5a2 2 0 002 2h6.4a2 2 0 002-2V14M12 18.5V21"/>'
+    merge: '<rect x="3" y="4" width="7.5" height="10" rx="1.5"/><rect x="13.5" y="4" width="7.5" height="10" rx="1.5"/><path d="M6.8 14v2.5a2 2 0 002 2h6.4a2 2 0 002-2V14M12 18.5V21"/>',
+    split: '<rect x="3" y="10" width="7.5" height="10" rx="1.5"/><rect x="13.5" y="10" width="7.5" height="10" rx="1.5"/><path d="M12 3v3M6.8 10V7.5a2 2 0 012-2h6.4a2 2 0 012 2V10"/>'
   };
 
   function getColorHex(colorIdOrHex) {

@@ -1,19 +1,19 @@
 {
-  "version": "1.3.0",
-  "versionCode": 4,
-  "publishedAt": "2026-12-21T14:05:00.000Z",
+  "version": "1.4.0",
+  "versionCode": 5,
+  "publishedAt": "2026-12-22T12:30:00.000Z",
   "forceUpdate": false,
   "notes": [
-    "新增 Word 等文档一键转 .md：微信或其他 App 打开 .docx/.doc/.rtf/.html/.txt 可用 md笔记 打开并离线转换，文件名可保留或修改",
-    "新增笔记「合体」功能：长按单篇笔记新增「分享」与「合体」；右上角 ⋮ 更多菜单新增「合体」",
-    "合体支持按勾选顺序标号 1/2/3、↑↓ 调序、默认填第 1 篇标题可改，正文以「## 标题」单独成行分隔，并提供默认关闭的「合体后将原笔记移入最近删除」开关"
+    "新增笔记「拆分」功能：一篇笔记可自由拆成任意多篇，长按单篇或编辑页右上角 ⋮ 即可进入",
+    "拆分工作台支持轻点任意两行缝隙插入/取消拆分线，以及按 ## 标题 / # 标题 / --- 分隔线 / 空行一键预切",
+    "确认页自动提取 # 标题作为每篇标题可逐篇修改，可选正文移除标题首行（与「合体」完美互逆），并提供默认关闭的「拆分后将原笔记移入最近删除」开关"
   ],
-  "apkUrl": "https://github.com/larxgupaexvhjo4-spec/md-notes/releases/download/v1.3.0/MdNotes-v1.3.0.apk",
+  "apkUrl": "https://github.com/larxgupaexvhjo4-spec/md-notes/releases/download/v1.4.0/MdNotes-v1.4.0.apk",
   "apkUrls": [
-    "https://hk.gh-proxy.org/https://github.com/larxgupaexvhjo4-spec/md-notes/releases/download/v1.3.0/MdNotes-v1.3.0.apk",
-    "https://gh-proxy.org/https://github.com/larxgupaexvhjo4-spec/md-notes/releases/download/v1.3.0/MdNotes-v1.3.0.apk",
-    "https://gh-proxy.com/https://github.com/larxgupaexvhjo4-spec/md-notes/releases/download/v1.3.0/MdNotes-v1.3.0.apk",
-    "https://ghproxy.net/https://github.com/larxgupaexvhjo4-spec/md-notes/releases/download/v1.3.0/MdNotes-v1.3.0.apk",
-    "https://github.com/larxgupaexvhjo4-spec/md-notes/releases/download/v1.3.0/MdNotes-v1.3.0.apk"
+    "https://hk.gh-proxy.org/https://github.com/larxgupaexvhjo4-spec/md-notes/releases/download/v1.4.0/MdNotes-v1.4.0.apk",
+    "https://gh-proxy.org/https://github.com/larxgupaexvhjo4-spec/md-notes/releases/download/v1.4.0/MdNotes-v1.4.0.apk",
+    "https://gh-proxy.com/https://github.com/larxgupaexvhjo4-spec/md-notes/releases/download/v1.4.0/MdNotes-v1.4.0.apk",
+    "https://ghproxy.net/https://github.com/larxgupaexvhjo4-spec/md-notes/releases/download/v1.4.0/MdNotes-v1.4.0.apk",
+    "https://github.com/larxgupaexvhjo4-spec/md-notes/releases/download/v1.4.0/MdNotes-v1.4.0.apk"
   ]
 }
