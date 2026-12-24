@@ -35,6 +35,37 @@
     return folderPath ? `${folderPath}/${filename}` : filename;
   }
 
+  function ensureNoteTimesMeta() {
+    if (!state.meta) return;
+    if (!state.meta.noteTimes || typeof state.meta.noteTimes !== 'object') {
+      state.meta.noteTimes = {};
+    }
+  }
+
+  function rememberNoteTimes(note, oldDiskRel) {
+    if (!note || !note.filename) return;
+    ensureNoteTimesMeta();
+    const key = getDiskRelPath(note.zone || 'normal', note.folderPath || '', note.filename);
+    if (oldDiskRel && oldDiskRel !== key) delete state.meta.noteTimes[oldDiskRel];
+    state.meta.noteTimes[key] = {
+      createdAt: note.createdAt || Date.now(),
+      updatedAt: note.updatedAt || Date.now()
+    };
+  }
+
+  function overlayNoteTimesFromMeta() {
+    if (!state || !Array.isArray(state.notes)) return;
+    ensureNoteTimesMeta();
+    state.notes.forEach(note => {
+      if (!note || !note.filename) return;
+      const key = getDiskRelPath(note.zone || 'normal', note.folderPath || '', note.filename);
+      const saved = state.meta.noteTimes[key];
+      if (!saved) return;
+      if (saved.createdAt) note.createdAt = saved.createdAt;
+      if (saved.updatedAt) note.updatedAt = saved.updatedAt;
+    });
+  }
+
   function syncMetaToDisk() {
     const p = nativePlugin('LocalMdFile');
     if (!p || !state || !state.meta) return;
@@ -251,9 +282,12 @@
           p.createDir({ relPath: f.path }).catch(() => {});
         }
         for (const n of seed.notes) {
+          rememberNoteTimes(n);
           syncWriteNoteToDisk(n);
         }
+        persist();
         syncMetaToDisk();
+        overlayNoteTimesFromMeta();
       } else {
         state = {
           folders: diskFolders,
@@ -286,6 +320,7 @@
           state.meta.settings || {}
         );
         state.meta.settings.rootPath = res.rootPath || state.meta.settings.rootPath;
+        overlayNoteTimesFromMeta();
         persist();
       }
       cleanupExpiredTrash();
@@ -344,7 +379,7 @@
     return created;
   }
 
-  // 多篇笔记按顺序合体（每篇用「## 标题」单独成行 + 空行分隔；可选将原笔记移入最近删除）
+  // 多篇笔记按顺序合体（每篇用「## 标题」单独成行，相邻篇之间插入分割线；可选将原笔记移入最近删除）
   function mergeNotes(orderedIds, targetTitle, opts = {}) {
     const notes = (orderedIds || [])
       .map(id => state.notes.find(n => n.id === id))
@@ -359,7 +394,7 @@
         const c = (n.content || '').trim();
         return c ? `## ${t}\n\n${c}` : `## ${t}`;
       })
-      .join('\n\n');
+      .join('\n\n---\n\n');
 
     const zone = opts.zone === 'private' ? 'private' : 'normal';
     const folderPath = zone === 'normal' ? (opts.folderPath || '') : '';
@@ -537,6 +572,7 @@
     state.meta.folderOrder = Array.isArray(state.meta.folderOrder) ? state.meta.folderOrder : [];
     state.meta.folderMeta = state.meta.folderMeta || {};
     state.meta.trashMeta = state.meta.trashMeta || {};
+    state.meta.noteTimes = state.meta.noteTimes && typeof state.meta.noteTimes === 'object' ? state.meta.noteTimes : {};
     state.meta.settings = Object.assign(
       {
         theme: 'dark',
@@ -804,12 +840,20 @@
         zone: noteObj.zone || 'normal'
       };
       state.notes.push(saved);
+      rememberNoteTimes(saved);
       persist();
       syncWriteNoteToDisk(saved, null);
+      syncMetaToDisk();
       return { saved, discarded: false };
     }
 
     const old = state.notes[existingIdx];
+    const titleSame = (old.title || '') === titleTrim;
+    const contentSame = (old.content || '') === contentRaw;
+    if (titleSame && contentSame) {
+      return { saved: old, discarded: false };
+    }
+
     const oldRel = getRelPath(old.folderPath, old.filename);
     const oldDiskRel = getDiskRelPath(old.zone, old.folderPath, old.filename);
     const newRel = getRelPath(old.folderPath, newFilename);
@@ -826,11 +870,12 @@
     old.filename = newFilename;
     old.content = contentRaw;
     old.updatedAt = now;
+    rememberNoteTimes(old, oldDiskRel);
     persist();
     const newDiskRel = getDiskRelPath(old.zone, old.folderPath, old.filename);
     syncWriteNoteToDisk(old, oldDiskRel);
     if (oldDiskRel !== newDiskRel) syncMoveHistoryDir(oldDiskRel, newDiskRel);
-    if (metaChanged) syncMetaToDisk();
+    syncMetaToDisk();
     return { saved: old, discarded: false };
   }
 
@@ -856,6 +901,7 @@
     note.folderPath = targetFolderPath || '';
     note.filename = resolveUniqueFileName(note.folderPath, 'normal', baseName, note.id);
     note.updatedAt = Date.now();
+    rememberNoteTimes(note, oldDiskRel);
 
     if (wasPinned) {
       state.meta.pinnedNotes.push(getRelPath(note.folderPath, note.filename));
@@ -882,6 +928,7 @@
     note.folderPath = '';
     note.filename = resolveUniqueFileName('', 'private', baseName, note.id);
     note.updatedAt = Date.now();
+    rememberNoteTimes(note, oldDiskRel);
     persist();
     const newDiskRel = getDiskRelPath('private', '', note.filename);
     syncMoveNoteToDisk(oldDiskRel, newDiskRel);
@@ -902,6 +949,7 @@
     const baseName = note.filename.replace(/\.md$/i, '') || sanitizeFileName(note.title) || makeUntitledName();
     note.zone = 'trash';
     note.filename = resolveUniqueFileName('', 'trash', baseName, note.id);
+    rememberNoteTimes(note, oldDiskRel);
     state.meta.trashMeta[note.id] = { origFolderPath, deletedAt: Date.now() };
     persist();
     const newDiskRel = getDiskRelPath('trash', '', note.filename);

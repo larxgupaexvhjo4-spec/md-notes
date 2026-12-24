@@ -7,7 +7,7 @@
 
   // 当前界面状态
   const ui = {
-    viewScope: { type: 'folder', path: '' }, // 'folder' | 'all' | 'private' | 'trash'
+    viewScope: { type: 'all' }, // 'folder' | 'all' | 'private' | 'trash'
     batchMode: false,
     batchPurpose: 'edit', // 'edit' | 'share' | 'merge'
     selectedIds: new Set(),
@@ -39,7 +39,9 @@
     findOpen: false,
     findReplaceVisible: true,
     findMatches: [],
-    findIndex: -1
+    findIndex: -1,
+    listMode: null, // null | 'bullet' | 'number'
+    listEnterLock: false
   };
 
   const $ = id => document.getElementById(id);
@@ -80,6 +82,34 @@
     const period = h < 12 ? '上午' : '下午';
     const h12 = h % 12 === 0 ? 12 : h % 12;
     return `${d.getFullYear()}/${d.getMonth() + 1}/${d.getDate()} ${period}${h12}:${String(d.getMinutes()).padStart(2, '0')}`;
+  }
+
+  function formatCardTime(ts) {
+    if (!ts) return '';
+    const d = new Date(ts);
+    const pad = n => String(n).padStart(2, '0');
+    return `${d.getFullYear()}/${pad(d.getMonth() + 1)}/${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
+  }
+
+  const HR_STYLE_MARKERS = {
+    solid: '---',
+    dashed: '- - -',
+    wavy: '~ ~ ~',
+    double: '==='
+  };
+
+  function detectHrStyle(line) {
+    const t = String(line || '').trim();
+    if (!t) return null;
+    if (/^-{3,}$/.test(t) || /^\*{3,}$/.test(t) || /^_{3,}$/.test(t)) return 'solid';
+    if (/^-(?:\s+-)+$/.test(t)) return 'dashed';
+    if (/^~(?:\s*~){2,}$/.test(t) || /^~{3,}$/.test(t)) return 'wavy';
+    if (/^={3,}$/.test(t)) return 'double';
+    return null;
+  }
+
+  function isHrLine(line) {
+    return !!detectHrStyle(line);
   }
 
   function formatBytes(bytes) {
@@ -199,7 +229,7 @@
       chips.push(
         `<button class="capsule active" data-cap-type="all">
           <span class="capsule-dot" style="background:#F5A623;color:#1A1200">${renderUiIcon('allNotes', 14)}</span>
-          <span>全部便签</span>
+          <span>全部</span>
           <span class="capsule-count">${B.countAllNormalNotes()}</span>
         </button>`
       );
@@ -360,7 +390,7 @@
         <div class="note-card-meta">
           <span class="note-meta-left">
             ${isPinned ? `<span class="pin-mark" title="已置顶">${renderUiIcon('pinFill', 12)}</span>` : ''}
-            <span>${formatShortDate(timeVal)}</span>
+            <span>${formatCardTime(timeVal)}</span>
             ${showFolder ? `<span class="folder-chip">${escapeHtml(folderLabel)}</span>` : ''}
           </span>
           ${note.zone === 'private' ? `<span style="color:var(--accent)">${renderUiIcon('lock', 12)}</span>` : ''}
@@ -403,7 +433,7 @@
         $('homeTitle').textContent = parts[parts.length - 1];
       } else {
         breadcrumb.classList.add('hidden');
-        if (scope.type === 'all') $('homeTitle').textContent = '全部便签';
+        if (scope.type === 'all') $('homeTitle').textContent = '全部';
         else if (scope.type === 'private') $('homeTitle').textContent = '私密便签';
         else if (scope.type === 'trash') $('homeTitle').textContent = '最近删除';
       }
@@ -1424,6 +1454,7 @@
     }
 
     ui.editorDirty = false;
+    setEditorListMode(null);
     if (ui.activeNote && !ui.activeNote.isDraft) {
       ui.editorSessionInitial = { title: ui.activeNote.title || '', content: ui.activeNote.content || '' };
       ui.editorSnapshotTaken = false;
@@ -1526,8 +1557,213 @@
     ui.activeNote = null;
     ui.editorSessionInitial = null;
     ui.editorSnapshotTaken = false;
+    setEditorListMode(null);
     $('viewEditor').classList.add('hidden');
     renderHome();
+  }
+
+  function setEditorListMode(mode) {
+    ui.listMode = mode || null;
+    const bulletBtn = $('btnEditorBullet');
+    const numberBtn = $('btnEditorNumber');
+    if (bulletBtn) bulletBtn.classList.toggle('active', ui.listMode === 'bullet');
+    if (numberBtn) numberBtn.classList.toggle('active', ui.listMode === 'number');
+  }
+
+  function applyEditorBodyEdit(nextValue, cursor) {
+    const ta = $('editorBody');
+    maybeTakeInitialHistorySnapshot();
+    ta.value = nextValue;
+    const pos = Math.max(0, Math.min(cursor, nextValue.length));
+    ta.selectionStart = ta.selectionEnd = pos;
+    if (ui.activeNote) ui.activeNote.content = nextValue;
+    updateEditorInfoBar();
+    scheduleAutoSave();
+    pushUndoSnapshot();
+    if (ui.findOpen) updateEditorFindMatches(true);
+  }
+
+  function currentEditorLineRange(text, pos) {
+    const start = text.lastIndexOf('\n', Math.max(0, pos - 1)) + 1;
+    let end = text.indexOf('\n', pos);
+    if (end === -1) end = text.length;
+    return { start, end, line: text.slice(start, end) };
+  }
+
+  function bulletPrefixOf(line) {
+    const m = String(line || '').match(/^(\s*)•\s?/);
+    return m ? m[0] : '';
+  }
+
+  function numberPrefixOf(line) {
+    const m = String(line || '').match(/^(\s*)(\d+)\.\s?/);
+    return m ? { raw: m[0], num: Number(m[2]) } : null;
+  }
+
+  function ensureListMarkerOnCurrentLine() {
+    const ta = $('editorBody');
+    const text = ta.value;
+    const pos = ta.selectionStart;
+    const range = currentEditorLineRange(text, pos);
+    if (ui.listMode === 'bullet') {
+      if (bulletPrefixOf(range.line)) return;
+      const next = text.slice(0, range.start) + '• ' + range.line + text.slice(range.end);
+      applyEditorBodyEdit(next, pos + 2);
+    } else if (ui.listMode === 'number') {
+      if (numberPrefixOf(range.line)) return;
+      const prev = text.slice(0, range.start).split('\n');
+      let n = 1;
+      for (let i = prev.length - 2; i >= 0; i--) {
+        const hit = numberPrefixOf(prev[i]);
+        if (hit) {
+          n = hit.num + 1;
+          break;
+        }
+        if (prev[i].trim()) break;
+      }
+      const marker = `${n}. `;
+      const next = text.slice(0, range.start) + marker + range.line + text.slice(range.end);
+      applyEditorBodyEdit(next, pos + marker.length);
+    }
+  }
+
+  function toggleEditorListMode(mode) {
+    if (ui.editorPreviewMode) return;
+    if (ui.listMode === mode) {
+      setEditorListMode(null);
+      $('editorBody').focus();
+      return;
+    }
+    setEditorListMode(mode);
+    ensureListMarkerOnCurrentLine();
+    $('editorBody').focus();
+  }
+
+  function handleEditorListNewline(e) {
+    if (!ui.listMode || ui.editorPreviewMode) return false;
+    if (ui.listEnterLock) {
+      if (e && e.preventDefault) e.preventDefault();
+      return true;
+    }
+    const ta = $('editorBody');
+    if (document.activeElement !== ta) return false;
+    const text = ta.value;
+    const start = ta.selectionStart;
+    const end = ta.selectionEnd;
+    const range = currentEditorLineRange(text, start);
+    const line = range.line;
+
+    if (ui.listMode === 'bullet') {
+      const prefix = bulletPrefixOf(line);
+      if (prefix && !line.slice(prefix.length).trim()) {
+        e.preventDefault();
+        ui.listEnterLock = true;
+        const next = text.slice(0, range.start) + line.slice(prefix.length) + text.slice(range.end);
+        applyEditorBodyEdit(next, range.start);
+        setEditorListMode(null);
+        setTimeout(() => { ui.listEnterLock = false; }, 0);
+        return true;
+      }
+      e.preventDefault();
+      ui.listEnterLock = true;
+      const insert = '\n• ';
+      const next = text.slice(0, start) + insert + text.slice(end);
+      applyEditorBodyEdit(next, start + insert.length);
+      setTimeout(() => { ui.listEnterLock = false; }, 0);
+      return true;
+    }
+
+    if (ui.listMode === 'number') {
+      const numbered = numberPrefixOf(line);
+      if (numbered && !line.slice(numbered.raw.length).trim()) {
+        e.preventDefault();
+        ui.listEnterLock = true;
+        const next = text.slice(0, range.start) + line.slice(numbered.raw.length) + text.slice(range.end);
+        applyEditorBodyEdit(next, range.start);
+        setEditorListMode(null);
+        setTimeout(() => { ui.listEnterLock = false; }, 0);
+        return true;
+      }
+      e.preventDefault();
+      ui.listEnterLock = true;
+      const nextNum = numbered ? numbered.num + 1 : 1;
+      const insert = `\n${nextNum}. `;
+      const next = text.slice(0, start) + insert + text.slice(end);
+      applyEditorBodyEdit(next, start + insert.length);
+      setTimeout(() => { ui.listEnterLock = false; }, 0);
+      return true;
+    }
+    return false;
+  }
+
+  function insertEditorDivider(style) {
+    const marker = HR_STYLE_MARKERS[style] || HR_STYLE_MARKERS.solid;
+    const ta = $('editorBody');
+    const text = ta.value;
+    const start = ta.selectionStart;
+    const end = ta.selectionEnd;
+    const before = text.slice(0, start);
+    const after = text.slice(end);
+    const lead = before && !before.endsWith('\n') ? '\n' : '';
+    const tail = after && !after.startsWith('\n') ? '\n' : '';
+    const block = `${lead}${marker}${tail || '\n'}`;
+    applyEditorBodyEdit(before + block + after, before.length + block.length);
+    ta.focus();
+  }
+
+  function openDividerStyleSheet() {
+    if (ui.editorPreviewMode) return;
+    showModal(
+      `<div class="sheet">
+        <div class="sheet-handle"></div>
+        <div class="sheet-header">
+          <h3 class="sheet-title">格式</h3>
+          <button class="pill-action-btn" id="hrClose">取消</button>
+        </div>
+        <div class="hr-style-grid">
+          <button type="button" class="hr-style-card" data-hr-style="solid">
+            <div class="hr-style-preview solid"><i></i></div>
+            <span>实线</span>
+          </button>
+          <button type="button" class="hr-style-card" data-hr-style="dashed">
+            <div class="hr-style-preview dashed"><i></i></div>
+            <span>虚线</span>
+          </button>
+          <button type="button" class="hr-style-card" data-hr-style="wavy">
+            <div class="hr-style-preview wavy"><i></i></div>
+            <span>波浪线</span>
+          </button>
+          <button type="button" class="hr-style-card" data-hr-style="double">
+            <div class="hr-style-preview double"><i></i></div>
+            <span>双线</span>
+          </button>
+        </div>
+      </div>`
+    );
+    $('hrClose').onclick = closeModal;
+    document.querySelectorAll('[data-hr-style]').forEach(btn => {
+      btn.onclick = () => {
+        const style = btn.getAttribute('data-hr-style');
+        closeModal();
+        insertEditorDivider(style);
+      };
+    });
+  }
+
+  function deleteDividerAtLine(lineIdx) {
+    const ta = $('editorBody');
+    const lines = ta.value.split(/\r?\n/);
+    if (Number.isNaN(lineIdx) || lineIdx < 0 || lineIdx >= lines.length) return;
+    if (!isHrLine(lines[lineIdx])) return;
+    maybeTakeInitialHistorySnapshot();
+    lines.splice(lineIdx, 1);
+    ta.value = lines.join('\n');
+    if (ui.activeNote) ui.activeNote.content = ta.value;
+    updateEditorInfoBar();
+    scheduleAutoSave();
+    pushUndoSnapshot();
+    renderEditorPreviewContent();
+    showToast('已删除分割线');
   }
 
   // ===== v1.5.0 历史快照防误删 =====
@@ -1699,7 +1935,7 @@
     for (const line of lines) {
       const trimmed = line.trim();
       if (/^```/.test(trimmed)) continue;
-      if (/^(\*{3,}|-{3,}|_{3,})$/.test(trimmed)) continue;
+      if (isHrLine(trimmed)) continue;
       if (isTableSeparatorLine(trimmed)) continue;
       let s = line;
       if (/^\s*\|.+\|\s*$/.test(s)) {
@@ -1708,7 +1944,7 @@
       s = s.replace(/^\s{0,3}#{1,6}\s+/, '');
       s = s.replace(/^\s*>\s?/, '');
       s = s.replace(/^\s*[-*+]\s+\[[ xX]\]\s+/, '');
-      s = s.replace(/^\s*[-*+]\s+/, '');
+      s = s.replace(/^\s*[-*+•]\s+/, '');
       s = s.replace(/^\s*\d+[.)]\s+/, '');
       s = s.replace(/!\[([^\]]*)\]\([^)]+\)/g, '$1');
       s = s.replace(/\[([^\]]+)\]\(([^)]+)\)/g, (_, label, url) => (label.trim() === url.trim() ? url.trim() : `${label.trim()} ${url.trim()}`));
@@ -1762,9 +1998,10 @@
         continue;
       }
 
-      // 水平分隔线
-      if (/^(\*{3,}|-{3,}|_{3,})$/.test(trimmed)) {
-        html.push('<hr class="md-hr">');
+      // 水平分隔线（实线 / 虚线 / 波浪线 / 双线）
+      const hrStyle = detectHrStyle(trimmed);
+      if (hrStyle) {
+        html.push(`<hr class="md-hr md-hr-${hrStyle} md-copy-block" data-raw-start="${i}" data-raw-end="${i}" data-hr-line="1">`);
         i++;
         continue;
       }
@@ -1817,12 +2054,12 @@
         continue;
       }
 
-      // 无序列表
-      if (/^\s*[-*+]\s+/.test(line)) {
+      // 无序列表（含圆点符号「• 」）
+      if (/^\s*[-*+•]\s+/.test(line)) {
         const start = i;
         const items = [];
-        while (i < lines.length && /^\s*[-*+]\s+/.test(lines[i]) && !/^\s*[-*+]\s+\[[ xX]\]\s+/.test(lines[i])) {
-          items.push(`<li>${renderInlineMarkdown(lines[i].replace(/^\s*[-*+]\s+/, ''))}</li>`);
+        while (i < lines.length && /^\s*[-*+•]\s+/.test(lines[i]) && !/^\s*[-*+]\s+\[[ xX]\]\s+/.test(lines[i])) {
+          items.push(`<li>${renderInlineMarkdown(lines[i].replace(/^\s*[-*+•]\s+/, ''))}</li>`);
           i++;
         }
         html.push(`<ul class="md-list md-copy-block" data-raw-start="${start}" data-raw-end="${i - 1}">${items.join('')}</ul>`);
@@ -1850,8 +2087,8 @@
         !/^```/.test(lines[i].trim()) &&
         !/^(#{1,6})\s+/.test(lines[i]) &&
         !/^\s*>\s?/.test(lines[i]) &&
-        !/^(\*{3,}|-{3,}|_{3,})$/.test(lines[i].trim()) &&
-        !/^\s*[-*+]\s+/.test(lines[i]) &&
+        !isHrLine(lines[i]) &&
+        !/^\s*[-*+•]\s+/.test(lines[i]) &&
         !/^\s*\d+[.)]\s+/.test(lines[i]) &&
         !(lines[i].includes('|') && i + 1 < lines.length && isTableSeparatorLine(lines[i + 1]))
       ) {
@@ -1884,6 +2121,7 @@
     const titleEl = $('editorTitle');
     const bodyBox = $('editorTextareaBox');
     const previewEl = $('editorPreview');
+    const toolBar = $('editorToolBar');
 
     if (next) {
       flushEditorSave(false);
@@ -1892,6 +2130,7 @@
       titleEl.classList.add('hidden');
       bodyBox.classList.add('hidden');
       previewEl.classList.remove('hidden');
+      if (toolBar) toolBar.classList.add('hidden');
       btn.classList.add('active');
       btn.innerHTML = renderUiIcon('edit', 18);
       btn.setAttribute('aria-label', '返回纯文本编辑');
@@ -1901,6 +2140,7 @@
       titleEl.classList.remove('hidden');
       bodyBox.classList.remove('hidden');
       previewEl.classList.add('hidden');
+      if (toolBar) toolBar.classList.remove('hidden');
       btn.classList.remove('active');
       btn.innerHTML = renderUiIcon('eye', 18);
       btn.setAttribute('aria-label', '纯净阅读视图');
@@ -2385,6 +2625,189 @@
     return { shared: false };
   }
 
+  function xmlEscape(str) {
+    return String(str || '')
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;');
+  }
+
+  function crc32Bytes(bytes) {
+    let crc = 0 ^ -1;
+    for (let i = 0; i < bytes.length; i++) {
+      crc ^= bytes[i];
+      for (let j = 0; j < 8; j++) crc = (crc >>> 1) ^ (0xedb88320 & -(crc & 1));
+    }
+    return (crc ^ -1) >>> 0;
+  }
+
+  function concatBytes(chunks) {
+    const total = chunks.reduce((n, c) => n + c.length, 0);
+    const out = new Uint8Array(total);
+    let off = 0;
+    chunks.forEach(c => {
+      out.set(c, off);
+      off += c.length;
+    });
+    return out;
+  }
+
+  function u16(n) {
+    return new Uint8Array([n & 255, (n >>> 8) & 255]);
+  }
+
+  function u32(n) {
+    return new Uint8Array([n & 255, (n >>> 8) & 255, (n >>> 16) & 255, (n >>> 24) & 255]);
+  }
+
+  function buildStoreZip(files) {
+    const encoder = new TextEncoder();
+    const locals = [];
+    const centrals = [];
+    let offset = 0;
+    files.forEach(file => {
+      const nameBytes = encoder.encode(file.name);
+      const data = typeof file.data === 'string' ? encoder.encode(file.data) : file.data;
+      const crc = crc32Bytes(data);
+      const local = concatBytes([
+        u32(0x04034b50), u16(20), u16(0), u16(0), u16(0), u16(0),
+        u32(crc), u32(data.length), u32(data.length), u16(nameBytes.length), u16(0),
+        nameBytes, data
+      ]);
+      const central = concatBytes([
+        u32(0x02014b50), u16(20), u16(20), u16(0), u16(0), u16(0), u16(0),
+        u32(crc), u32(data.length), u32(data.length), u16(nameBytes.length), u16(0),
+        u16(0), u16(0), u16(0), u32(0), u32(offset), nameBytes
+      ]);
+      locals.push(local);
+      centrals.push(central);
+      offset += local.length;
+    });
+    const centralDir = concatBytes(centrals);
+    const end = concatBytes([
+      u32(0x06054b50), u16(0), u16(0), u16(files.length), u16(files.length),
+      u32(centralDir.length), u32(offset), u16(0)
+    ]);
+    return concatBytes([...locals, centralDir, end]);
+  }
+
+  function docxParagraph(text, style) {
+    const pPr = style ? `<w:pPr><w:pStyle w:val="${style}"/></w:pPr>` : '';
+    return `<w:p>${pPr}<w:r><w:t xml:space="preserve">${xmlEscape(text)}</w:t></w:r></w:p>`;
+  }
+
+  function docxListParagraph(text, numbered) {
+    const numId = numbered ? '2' : '1';
+    return `<w:p><w:pPr><w:numPr><w:ilvl w:val="0"/><w:numId w:val="${numId}"/></w:numPr></w:pPr><w:r><w:t xml:space="preserve">${xmlEscape(text)}</w:t></w:r></w:p>`;
+  }
+
+  function docxDividerParagraph(style) {
+    const val = style === 'dashed' ? 'dashed' : style === 'double' ? 'double' : style === 'wavy' ? 'wave' : 'single';
+    return `<w:p><w:pPr><w:pBdr><w:bottom w:val="${val}" w:sz="12" w:space="1" w:color="666666"/></w:pBdr></w:pPr></w:p>`;
+  }
+
+  function markdownToDocxBody(title, content) {
+    const parts = [];
+    const heading = String(title || '').trim() || '无标题';
+    parts.push(docxParagraph(heading, 'Title'));
+    const lines = String(content || '').split(/\r?\n/);
+    lines.forEach(line => {
+      const trimmed = line.trim();
+      if (!trimmed) {
+        parts.push('<w:p/>');
+        return;
+      }
+      const hrStyle = detectHrStyle(trimmed);
+      if (hrStyle) {
+        parts.push(docxDividerParagraph(hrStyle));
+        return;
+      }
+      const hm = line.match(/^(#{1,6})\s+(.+?)\s*#*\s*$/);
+      if (hm) {
+        parts.push(docxParagraph(hm[2], `Heading${Math.min(hm[1].length, 6)}`));
+        return;
+      }
+      if (/^\s*[-*+•]\s+\[[ xX]\]\s+/.test(line)) {
+        const tm = line.match(/^\s*[-*+•]\s+\[([ xX])\]\s+(.*)$/);
+        parts.push(docxListParagraph(`${tm[1].toLowerCase() === 'x' ? '☑' : '☐'} ${tm[2]}`, false));
+        return;
+      }
+      if (/^\s*[-*+•]\s+/.test(line)) {
+        parts.push(docxListParagraph(line.replace(/^\s*[-*+•]\s+/, ''), false));
+        return;
+      }
+      if (/^\s*\d+[.)]\s+/.test(line)) {
+        parts.push(docxListParagraph(line.replace(/^\s*\d+[.)]\s+/, ''), true));
+        return;
+      }
+      parts.push(docxParagraph(line));
+    });
+    return parts.join('');
+  }
+
+  function buildNoteDocxBytes(note) {
+    const title = (note.title || (note.filename || '').replace(/\.md$/i, '') || '无标题').trim() || '无标题';
+    const documentXml = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">
+  <w:body>
+    ${markdownToDocxBody(title, note.content || '')}
+    <w:sectPr><w:pgSz w:w="11906" w:h="16838"/><w:pgMar w:top="1440" w:right="1440" w:bottom="1440" w:left="1440"/></w:sectPr>
+  </w:body>
+</w:document>`;
+    const stylesXml = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<w:styles xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">
+  <w:style w:type="paragraph" w:styleId="Title"><w:name w:val="Title"/><w:rPr><w:b/><w:sz w:val="36"/></w:rPr></w:style>
+  <w:style w:type="paragraph" w:styleId="Heading1"><w:name w:val="heading 1"/><w:rPr><w:b/><w:sz w:val="32"/></w:rPr></w:style>
+  <w:style w:type="paragraph" w:styleId="Heading2"><w:name w:val="heading 2"/><w:rPr><w:b/><w:sz w:val="28"/></w:rPr></w:style>
+  <w:style w:type="paragraph" w:styleId="Heading3"><w:name w:val="heading 3"/><w:rPr><w:b/><w:sz w:val="26"/></w:rPr></w:style>
+  <w:style w:type="paragraph" w:styleId="Heading4"><w:name w:val="heading 4"/><w:rPr><w:b/><w:sz w:val="24"/></w:rPr></w:style>
+  <w:style w:type="paragraph" w:styleId="Heading5"><w:name w:val="heading 5"/><w:rPr><w:b/><w:sz w:val="22"/></w:rPr></w:style>
+  <w:style w:type="paragraph" w:styleId="Heading6"><w:name w:val="heading 6"/><w:rPr><w:b/><w:sz w:val="22"/></w:rPr></w:style>
+</w:styles>`;
+    const numberingXml = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<w:numbering xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">
+  <w:abstractNum w:abstractNumId="1"><w:multiLevelType w:val="hybridMultilevel"/><w:lvl w:ilvl="0"><w:start w:val="1"/><w:numFmt w:val="bullet"/><w:lvlText w:val="•"/><w:lvlJc w:val="left"/></w:lvl></w:abstractNum>
+  <w:abstractNum w:abstractNumId="2"><w:multiLevelType w:val="hybridMultilevel"/><w:lvl w:ilvl="0"><w:start w:val="1"/><w:numFmt w:val="decimal"/><w:lvlText w:val="%1."/><w:lvlJc w:val="left"/></w:lvl></w:abstractNum>
+  <w:num w:numId="1"><w:abstractNumId w:val="1"/></w:num>
+  <w:num w:numId="2"><w:abstractNumId w:val="2"/></w:num>
+</w:numbering>`;
+    return buildStoreZip([
+      { name: '[Content_Types].xml', data: `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">
+  <Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>
+  <Default Extension="xml" ContentType="application/xml"/>
+  <Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/>
+  <Override PartName="/word/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.styles+xml"/>
+  <Override PartName="/word/numbering.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.numbering+xml"/>
+</Types>` },
+      { name: '_rels/.rels', data: `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+  <Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/>
+</Relationships>` },
+      { name: 'word/_rels/document.xml.rels', data: `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+  <Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/>
+  <Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/numbering" Target="numbering.xml"/>
+</Relationships>` },
+      { name: 'word/document.xml', data: documentXml },
+      { name: 'word/styles.xml', data: stylesXml },
+      { name: 'word/numbering.xml', data: numberingXml }
+    ]);
+  }
+
+  function uniqueDocxFileName(note, used) {
+    const base = B.sanitizeFileName((note.title || (note.filename || '').replace(/\.md$/i, '') || '便签').trim()) || '便签';
+    let name = `${base}.docx`;
+    let i = 1;
+    while (used.has(name.toLowerCase())) {
+      name = `${base}(${i}).docx`;
+      i++;
+    }
+    used.add(name.toLowerCase());
+    return name;
+  }
+
   // 统一分享弹窗（单篇 & 批量共用，已彻底取消下载功能）
   function openShareModal(notesArray) {
     const notes = (notesArray || []).filter(Boolean);
@@ -2406,6 +2829,10 @@
           </button>
           <button class="action-item" id="shAsMd">
             <span class="action-item-left">${renderUiIcon('fileText', 18)}<span>${isMulti ? `作为 ${notes.length} 个 .md 文件分享` : `分享 .md 原文件（${escapeHtml(notes[0].filename || '便签.md')}）`}</span></span>
+            <span class="tree-chevron">${renderUiIcon('chevronRight', 15)}</span>
+          </button>
+          <button class="action-item" id="shAsDocx">
+            <span class="action-item-left">${renderUiIcon('fileText', 18)}<span>${isMulti ? `以 ${notes.length} 个 .docx 文件分享` : '以 .docx 文件分享'}</span></span>
             <span class="tree-chevron">${renderUiIcon('chevronRight', 15)}</span>
           </button>
           <button class="action-item" id="shAsText">
@@ -2437,6 +2864,28 @@
         showToast('已拉起系统分享');
       } else if (!res.cancelled) {
         showToast(`已生成 ${files.length} 个 .md 分享对象（真机 APK 直接唤起微信等其他 App）`, 2800);
+      }
+    };
+
+    $('shAsDocx').onclick = async () => {
+      const used = new Set();
+      const files = notes.map(n => {
+        const fname = uniqueDocxFileName(n, used);
+        const bytes = buildNoteDocxBytes(n);
+        return new File([bytes], fname, {
+          type: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document'
+        });
+      });
+      const res = await shareFilesToOtherApps(files, titleText);
+      closeModal();
+      if (ui.batchMode && ui.batchPurpose === 'share') {
+        exitBatchMode();
+        renderHome();
+      }
+      if (res.shared) {
+        showToast('已拉起系统分享');
+      } else if (!res.cancelled) {
+        showToast(`已生成 ${files.length} 个 .docx 分享对象（真机 APK 直接唤起微信等其他 App）`, 2800);
       }
     };
 
@@ -3515,6 +3964,17 @@
     $('btnEditorShare').onclick = openEditorShareSheet;
     $('btnEditorMore').onclick = openEditorMoreMenu;
     $('btnEditorFolderPick').onclick = pickFolderForActiveEditor;
+    $('btnEditorHr').onclick = openDividerStyleSheet;
+    $('btnEditorBullet').onclick = () => toggleEditorListMode('bullet');
+    $('btnEditorNumber').onclick = () => toggleEditorListMode('number');
+    $('editorBody').addEventListener('keydown', e => {
+      if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) handleEditorListNewline(e);
+    });
+    $('editorBody').addEventListener('beforeinput', e => {
+      if (e.inputType === 'insertLineBreak' || e.inputType === 'insertParagraph') {
+        handleEditorListNewline(e);
+      }
+    });
 
     // 页内查找替换条
     $('editorFindInput').addEventListener('input', () => updateEditorFindMatches(false));
@@ -3575,7 +4035,7 @@
     previewEl.addEventListener('pointerdown', e => {
       if (e.button !== undefined && e.button !== 0) return;
       if (e.target.closest('.md-task-cb, a')) return;
-      const block = e.target.closest('.md-copy-block');
+      const block = e.target.closest('.md-copy-block, .md-hr');
       if (!block) return;
       clearPvLongPress();
       pvBlock = block;
@@ -3586,6 +4046,10 @@
         const target = pvBlock;
         clearPvLongPress();
         if (navigator.vibrate) try { navigator.vibrate(18); } catch (_) {}
+        if (target && target.getAttribute('data-hr-line') === '1') {
+          deleteDividerAtLine(Number(target.getAttribute('data-raw-start')));
+          return;
+        }
         openParagraphCopySheet(target);
       }, 480);
     });
@@ -3598,10 +4062,14 @@
     previewEl.addEventListener('pointercancel', clearPvLongPress);
     previewEl.addEventListener('contextmenu', e => {
       if (e.target.closest('.md-task-cb, a')) return;
-      const block = e.target.closest('.md-copy-block');
+      const block = e.target.closest('.md-copy-block, .md-hr');
       if (!block) return;
       e.preventDefault();
       clearPvLongPress();
+      if (block.getAttribute('data-hr-line') === '1') {
+        deleteDividerAtLine(Number(block.getAttribute('data-raw-start')));
+        return;
+      }
       openParagraphCopySheet(block);
     });
 
@@ -3623,8 +4091,45 @@
       renderSplitLines();
     });
 
+    const continueListAfterNativeNewline = () => {
+      if (!ui.listMode || ui.listEnterLock || ui.editorPreviewMode) return;
+      const ta = $('editorBody');
+      const pos = ta.selectionStart;
+      if (pos < 1 || ta.value[pos - 1] !== '\n') return;
+      const text = ta.value;
+      const prevRange = currentEditorLineRange(text, pos - 1);
+      if (ui.listMode === 'bullet') {
+        const prefix = bulletPrefixOf(prevRange.line);
+        if (prefix && !prevRange.line.slice(prefix.length).trim()) {
+          const next = text.slice(0, prevRange.start) + prevRange.line.slice(prefix.length) + text.slice(prevRange.end) + text.slice(pos);
+          applyEditorBodyEdit(next, prevRange.start);
+          setEditorListMode(null);
+          return;
+        }
+        if (!bulletPrefixOf(currentEditorLineRange(text, pos).line)) {
+          const next = text.slice(0, pos) + '• ' + text.slice(pos);
+          applyEditorBodyEdit(next, pos + 2);
+        }
+      } else if (ui.listMode === 'number') {
+        const numbered = numberPrefixOf(prevRange.line);
+        if (numbered && !prevRange.line.slice(numbered.raw.length).trim()) {
+          const next = text.slice(0, prevRange.start) + prevRange.line.slice(numbered.raw.length) + text.slice(prevRange.end) + text.slice(pos);
+          applyEditorBodyEdit(next, prevRange.start);
+          setEditorListMode(null);
+          return;
+        }
+        if (!numberPrefixOf(currentEditorLineRange(text, pos).line)) {
+          const nextNum = numbered ? numbered.num + 1 : 1;
+          const marker = `${nextNum}. `;
+          const next = text.slice(0, pos) + marker + text.slice(pos);
+          applyEditorBodyEdit(next, pos + marker.length);
+        }
+      }
+    };
+
     const onEditorInput = () => {
       if (!ui.activeNote) return;
+      continueListAfterNativeNewline();
       maybeTakeInitialHistorySnapshot();
       updateEditorInfoBar();
       scheduleAutoSave();
@@ -4050,7 +4555,7 @@
           </div>
         </div>
         <div>
-          <div class="picker-section-title">排列顺序（正文中每篇用「## 标题」单独成行区分）</div>
+          <div class="picker-section-title">排列顺序（正文中每篇用「## 标题」单独成行，相邻篇之间自动加分割线）</div>
           <div class="merge-order-list" id="mergeOrderList"></div>
         </div>
         <div class="share-merge-row">
@@ -4132,13 +4637,24 @@
   }
 
   // ===== 笔记拆分工作台（点行自由插刀 + 一键预切，拆成任意篇） =====
-  const SPLIT_HR_RE = /^(-{3,}|\*{3,}|_{3,})$/;
+  const SPLIT_HR_RE = /^(-{3,}|\*{3,}|_{3,}|-(?:\s+-)+|~(?:\s*~){2,}|~{3,}|={3,})$/;
 
   function trimBlankEdges(arr, alsoHr = false) {
     const out = arr.slice();
-    const isEdge = l => !l.trim() || (alsoHr && SPLIT_HR_RE.test(l.trim()));
+    const isEdge = l => !l.trim() || (alsoHr && (SPLIT_HR_RE.test(l.trim()) || isHrLine(l)));
     while (out.length && isEdge(out[0])) out.shift();
     while (out.length && isEdge(out[out.length - 1])) out.pop();
+    return out;
+  }
+
+  function stripCutBoundaryDividers(lines, start, end, total) {
+    const out = lines.slice();
+    if (start > 0) {
+      while (out.length && (!out[0].trim() || isHrLine(out[0]))) out.shift();
+    }
+    if (end < total) {
+      while (out.length && (!out[out.length - 1].trim() || isHrLine(out[out.length - 1]))) out.pop();
+    }
     return out;
   }
 
@@ -4179,7 +4695,9 @@
     const bounds = [0, ...cuts, total];
     const segs = [];
     for (let k = 0; k < bounds.length - 1; k++) {
-      const seg = trimBlankEdges(ui.splitLines.slice(bounds[k], bounds[k + 1]), ui.splitStripHr);
+      const sliced = ui.splitLines.slice(bounds[k], bounds[k + 1]);
+      const withoutCutHr = stripCutBoundaryDividers(sliced, bounds[k], bounds[k + 1], total);
+      const seg = trimBlankEdges(withoutCutHr, ui.splitStripHr);
       if (!seg.length) continue;
       const text = seg.join('\n');
       const m = seg[0].trim().match(/^(#{1,6})\s+(.+?)\s*#*$/);
@@ -4253,7 +4771,7 @@
     } else if (mode === 'hr') {
       stripHr = true;
       lines.forEach((l, i) => {
-        if (SPLIT_HR_RE.test(l.trim()) && hasBefore(i, true) && hasAfter(i, true)) nextCuts.add(i);
+        if ((SPLIT_HR_RE.test(l.trim()) || isHrLine(l)) && hasBefore(i, true) && hasAfter(i, true)) nextCuts.add(i);
       });
       emptyMsg = '未检测到可拆分的 --- 分隔线';
     } else if (mode === 'blank') {
