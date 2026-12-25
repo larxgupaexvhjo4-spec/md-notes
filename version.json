@@ -1,21 +1,18 @@
 {
-  "version": "1.6.0",
-  "versionCode": 7,
-  "publishedAt": "2026-12-24T23:55:00.000Z",
+  "version": "1.7.0",
+  "versionCode": 8,
+  "publishedAt": "2026-12-25T05:30:00.000Z",
   "forceUpdate": false,
   "notes": [
-    "去掉正文打字时的黄色焦点边框；每次重新打开 APP 进入「全部」页，首页胶囊与分组管理入口同步改名为「全部」",
-    "笔记卡片底部时间改为最近一次真正修改标题或正文的时间，格式固定为 年/月/日 时:分；只打开再返回不再变成查看时间",
-    "编辑页下方新增分割线、圆点符号、数字符号：分割线可选实线/虚线/波浪线/双线，阅读视图可区分样式；列表支持连续输入，再点同一按钮或在空列表行换行即可结束",
-    "合体时相邻两篇笔记之间自动插入分割线并保留各篇「## 标题」，阅读视图长按分割线可删除；拆分时切点上的四种分割线会去掉，篇内分割线保留",
-    "分享菜单新增「以 .docx 文件分享」：文件名和 Word 正文标题使用笔记标题，标题/列表/分割线转为 Word 对应格式；一次分享多篇时每篇各生成一个 .docx，原图片/.md/纯文本分享保留"
+    "图片分享按阅读视图排版，超长笔记分页",
+    "分享时尽量把微信放在最前，微信已安装时补上微信，企业微信保留在微信后面"
   ],
-  "apkUrl": "https://github.com/larxgupaexvhjo4-spec/md-notes/releases/download/v1.6.0/MdNotes-v1.6.0.apk",
+  "apkUrl": "https://github.com/larxgupaexvhjo4-spec/md-notes/releases/download/v1.7.0/MdNotes-v1.7.0.apk",
   "apkUrls": [
-    "https://hk.gh-proxy.org/https://github.com/larxgupaexvhjo4-spec/md-notes/releases/download/v1.6.0/MdNotes-v1.6.0.apk",
-    "https://gh-proxy.org/https://github.com/larxgupaexvhjo4-spec/md-notes/releases/download/v1.6.0/MdNotes-v1.6.0.apk",
-    "https://gh-proxy.com/https://github.com/larxgupaexvhjo4-spec/md-notes/releases/download/v1.6.0/MdNotes-v1.6.0.apk",
-    "https://ghproxy.net/https://github.com/larxgupaexvhjo4-spec/md-notes/releases/download/v1.6.0/MdNotes-v1.6.0.apk",
-    "https://github.com/larxgupaexvhjo4-spec/md-notes/releases/download/v1.6.0/MdNotes-v1.6.0.apk"
+    "https://hk.gh-proxy.org/https://github.com/larxgupaexvhjo4-spec/md-notes/releases/download/v1.7.0/MdNotes-v1.7.0.apk",
+    "https://gh-proxy.org/https://github.com/larxgupaexvhjo4-spec/md-notes/releases/download/v1.7.0/MdNotes-v1.7.0.apk",
+    "https://gh-proxy.com/https://github.com/larxgupaexvhjo4-spec/md-notes/releases/download/v1.7.0/MdNotes-v1.7.0.apk",
+    "https://ghproxy.net/https://github.com/larxgupaexvhjo4-spec/md-notes/releases/download/v1.7.0/MdNotes-v1.7.0.apk",
+    "https://github.com/larxgupaexvhjo4-spec/md-notes/releases/download/v1.7.0/MdNotes-v1.7.0.apk"
   ]
 }

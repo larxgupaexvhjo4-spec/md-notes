@@ -3417,6 +3417,7 @@
             <span>合并拼成一张长图</span>
             <button class="toggle" id="toggleMergeLong" role="switch" aria-checked="false" aria-label="合并为一张长图"></button>
           </div>
+          <p class="share-wechat-hint" id="shareWechatHint">微信一次接收多张图片并不稳定。若要保证微信收到全部内容，请打开上方合并长图。</p>
         ` : ''}
         <div class="share-preview-strip" id="imgPreviewStrip">
           <p style="font-size:13px;color:var(--text-muted);margin:12px auto">正在生成图片…</p>
@@ -3450,6 +3451,11 @@
         mergeLong = !mergeLong;
         $('toggleMergeLong').classList.toggle('on', mergeLong);
         $('toggleMergeLong').setAttribute('aria-checked', String(mergeLong));
+        if ($('shareWechatHint')) {
+          $('shareWechatHint').textContent = mergeLong
+            ? '已合并为一张长图，微信可以一次收到全部内容。'
+            : '微信一次接收多张图片并不稳定。若要保证微信收到全部内容，请打开上方合并长图。';
+        }
         await paint();
       };
     }
@@ -3467,7 +3473,9 @@
         renderHome();
       }
       if (res.shared) {
-        showToast('已拉起系统图片分享');
+        showToast(files.length > 1
+          ? '已拉起系统分享。微信若未收到全部图片，请改用合并长图'
+          : '已拉起系统图片分享', files.length > 1 ? 3200 : 2000);
       } else if (!res.cancelled) {
         showToast(`已生成 ${files.length} 张图片（真机 APK 直接唤起系统分享至其他 App）`, 2800);
       }

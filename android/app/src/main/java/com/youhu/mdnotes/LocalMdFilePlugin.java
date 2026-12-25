@@ -789,7 +789,6 @@ public class LocalMdFilePlugin extends Plugin {
     private Intent resolvePinnedAppIntent(Context ctx, String pkg, Intent baseIntent, ArrayList<Uri> uris, String text) {
         if (!isPackageInstalled(ctx, pkg)) return null;
         String[] mimeTries = mimeFallbacks(baseIntent.getType());
-        boolean multiple = uris != null && uris.size() > 1;
         for (String mime : mimeTries) {
             Intent probe = buildSendIntent(mime, uris, text);
             probe.setPackage(pkg);
@@ -801,29 +800,12 @@ public class LocalMdFilePlugin extends Plugin {
                 pinned.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
                 return pinned;
             }
-            if (multiple) {
-                Intent single = buildSendIntent(mime, firstUriOnly(uris), text);
-                single.setPackage(pkg);
-                hits = ctx.getPackageManager().queryIntentActivities(single, PackageManager.MATCH_DEFAULT_ONLY);
-                if (hits != null && !hits.isEmpty()) {
-                    ResolveInfo ri = hits.get(0);
-                    // 微信等应用若不支持多文件，仍放入分享面板，至少能收到第一份
-                    single.setClassName(ri.activityInfo.packageName, ri.activityInfo.name);
-                    single.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
-                    return single;
-                }
-            }
         }
+        // 多文件时也把全部 URI 交给目标应用，避免只发出第一张却让用户以为已经全部发出
         Intent fallback = buildSendIntent(mimeTries[mimeTries.length - 1], uris, text);
         fallback.setPackage(pkg);
         fallback.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
         return fallback;
-    }
-
-    private ArrayList<Uri> firstUriOnly(ArrayList<Uri> uris) {
-        ArrayList<Uri> one = new ArrayList<>();
-        if (uris != null && !uris.isEmpty()) one.add(uris.get(0));
-        return one;
     }
 
     private String[] mimeFallbacks(String mime) {
