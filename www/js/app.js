@@ -2450,133 +2450,590 @@
   }
 
   // ===== 离线 Canvas 渲染便签图片（支持每篇独立图 / 合并长图，零外部依赖） =====
-  function wrapCanvasLines(ctx, text, maxWidth) {
-    const paragraphs = String(text || '').split(/\r?\n/);
-    const lines = [];
-    paragraphs.forEach(p => {
-      if (!p) {
-        lines.push('');
-        return;
-      }
-      let line = '';
-      for (const ch of p) {
-        const test = line + ch;
-        if (ctx.measureText(test).width > maxWidth && line) {
-          lines.push(line);
-          line = ch;
-        } else {
-          line = test;
+  const SHARE_CANVAS_MAX_H = 16000;
+  const SHARE_FONT = '-apple-system, "PingFang SC", "Microsoft YaHei", sans-serif';
+  const SHARE_MONO = 'ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
+
+  function canvasRoundRect(ctx, x, y, w, h, r) {
+    ctx.beginPath();
+    if (ctx.roundRect) ctx.roundRect(x, y, w, h, r);
+    else ctx.rect(x, y, w, h);
+  }
+
+  function shareSpanFont(span, size, weight) {
+    const bold = span.bold || weight === 'bold';
+    const italic = span.italic ? 'italic ' : '';
+    const family = span.code ? SHARE_MONO : SHARE_FONT;
+    const px = span.code ? Math.max(16, Math.round(size * 0.88)) : size;
+    return `${italic}${bold ? 'bold ' : ''}${px}px ${family}`;
+  }
+
+  function parseInlineCanvasSpans(rawText) {
+    let s = String(rawText || '');
+    s = s.replace(/!\[([^\]]*)\]\(([^)\s]+)\)/g, (_, alt) => `[图片: ${alt || '未命名'}]`);
+    s = s.replace(/\[([^\]]+)\]\(([^)\s]+)\)/g, (_, text) => text);
+    const spans = [];
+    const pushText = (text, style) => {
+      if (!text) return;
+      spans.push({
+        text,
+        bold: !!style.bold,
+        italic: !!style.italic,
+        code: !!style.code,
+        strike: !!style.strike
+      });
+    };
+    let i = 0;
+    while (i < s.length) {
+      if (s[i] === '`') {
+        const end = s.indexOf('`', i + 1);
+        if (end > i + 1) {
+          pushText(s.slice(i + 1, end), { code: true });
+          i = end + 1;
+          continue;
         }
       }
-      if (line) lines.push(line);
+      if (s.startsWith('**', i) || s.startsWith('__', i)) {
+        const mark = s.slice(i, i + 2);
+        const end = s.indexOf(mark, i + 2);
+        if (end > i + 2) {
+          pushText(s.slice(i + 2, end), { bold: true });
+          i = end + 2;
+          continue;
+        }
+      }
+      if (s.startsWith('~~', i)) {
+        const end = s.indexOf('~~', i + 2);
+        if (end > i + 2) {
+          pushText(s.slice(i + 2, end), { strike: true });
+          i = end + 2;
+          continue;
+        }
+      }
+      if (s[i] === '*' && s[i + 1] !== '*') {
+        const end = s.indexOf('*', i + 1);
+        if (end > i + 1 && s[end + 1] !== '*') {
+          pushText(s.slice(i + 1, end), { italic: true });
+          i = end + 1;
+          continue;
+        }
+      }
+      let j = i + 1;
+      while (j < s.length && s[j] !== '`' && s[j] !== '*' && s[j] !== '_' && s[j] !== '~') j++;
+      pushText(s.slice(i, j), {});
+      i = j;
+    }
+    return spans.length ? spans : [{ text: '', bold: false, italic: false, code: false, strike: false }];
+  }
+
+  function wrapCanvasSpans(ctx, spans, maxWidth, size, weight) {
+    const lines = [[]];
+    let lineW = 0;
+    const appendChar = (ch, span) => {
+      ctx.font = shareSpanFont(span, size, weight);
+      const w = ctx.measureText(ch).width || size * 0.6;
+      if (lineW > 0 && lineW + w > maxWidth) {
+        lines.push([]);
+        lineW = 0;
+      }
+      const row = lines[lines.length - 1];
+      const prev = row[row.length - 1];
+      if (prev && prev.bold === span.bold && prev.italic === span.italic && prev.code === span.code && prev.strike === span.strike) {
+        prev.text += ch;
+      } else {
+        row.push({ text: ch, bold: span.bold, italic: span.italic, code: span.code, strike: span.strike });
+      }
+      lineW += w;
+    };
+    spans.forEach(span => {
+      for (const ch of String(span.text || '')) appendChar(ch, span);
+    });
+    return lines.filter(row => row.length).length ? lines.filter(row => row.length) : [[{ text: '', bold: false, italic: false, code: false, strike: false }]];
+  }
+
+  function parseNoteCanvasBlocks(content) {
+    const lines = String(content || '').split(/\r?\n/);
+    const blocks = [];
+    let i = 0;
+    while (i < lines.length) {
+      const line = lines[i];
+      const trimmed = line.trim();
+      if (!trimmed) {
+        i++;
+        continue;
+      }
+      if (/^```/.test(trimmed)) {
+        i++;
+        const codeLines = [];
+        while (i < lines.length && !/^```/.test(lines[i].trim())) {
+          codeLines.push(lines[i]);
+          i++;
+        }
+        if (i < lines.length) i++;
+        blocks.push({ type: 'code', text: codeLines.join('\n') || ' ' });
+        continue;
+      }
+      const hm = line.match(/^(#{1,6})\s+(.+?)\s*#*\s*$/);
+      if (hm) {
+        blocks.push({ type: 'heading', level: hm[1].length, text: hm[2] });
+        i++;
+        continue;
+      }
+      const hrStyle = detectHrStyle(trimmed);
+      if (hrStyle) {
+        blocks.push({ type: 'hr', style: hrStyle });
+        i++;
+        continue;
+      }
+      if (line.includes('|') && i + 1 < lines.length && isTableSeparatorLine(lines[i + 1])) {
+        const headers = splitTableRow(line);
+        i += 2;
+        const rows = [];
+        while (i < lines.length && lines[i].trim() && lines[i].includes('|')) {
+          rows.push(splitTableRow(lines[i]));
+          i++;
+        }
+        blocks.push({ type: 'table', headers, rows });
+        continue;
+      }
+      if (/^\s*>\s?/.test(line)) {
+        const qLines = [];
+        while (i < lines.length && /^\s*>\s?/.test(lines[i])) {
+          qLines.push(lines[i].replace(/^\s*>\s?/, ''));
+          i++;
+        }
+        blocks.push({ type: 'quote', text: qLines.join('\n') });
+        continue;
+      }
+      if (/^\s*[-*+]\s+\[[ xX]\]\s+/.test(line)) {
+        const items = [];
+        while (i < lines.length && /^\s*[-*+]\s+\[[ xX]\]\s+/.test(lines[i])) {
+          const tm = lines[i].match(/^\s*[-*+]\s+\[([ xX])\]\s+(.*)$/);
+          items.push({ checked: tm[1].toLowerCase() === 'x', text: tm[2] });
+          i++;
+        }
+        blocks.push({ type: 'task', items });
+        continue;
+      }
+      if (/^\s*[-*+•]\s+/.test(line)) {
+        const items = [];
+        while (i < lines.length && /^\s*[-*+•]\s+/.test(lines[i]) && !/^\s*[-*+]\s+\[[ xX]\]\s+/.test(lines[i])) {
+          items.push(lines[i].replace(/^\s*[-*+•]\s+/, ''));
+          i++;
+        }
+        blocks.push({ type: 'ul', items });
+        continue;
+      }
+      if (/^\s*\d+[.)]\s+/.test(line)) {
+        const items = [];
+        while (i < lines.length && /^\s*\d+[.)]\s+/.test(lines[i])) {
+          const nm = lines[i].match(/^\s*(\d+)[.)]\s+(.*)$/);
+          items.push({ n: nm[1], text: nm[2] });
+          i++;
+        }
+        blocks.push({ type: 'ol', items });
+        continue;
+      }
+      const pLines = [];
+      while (
+        i < lines.length &&
+        lines[i].trim() &&
+        !/^```/.test(lines[i].trim()) &&
+        !/^(#{1,6})\s+/.test(lines[i]) &&
+        !/^\s*>\s?/.test(lines[i]) &&
+        !isHrLine(lines[i]) &&
+        !/^\s*[-*+•]\s+/.test(lines[i]) &&
+        !/^\s*\d+[.)]\s+/.test(lines[i]) &&
+        !(lines[i].includes('|') && i + 1 < lines.length && isTableSeparatorLine(lines[i + 1]))
+      ) {
+        pLines.push(lines[i]);
+        i++;
+      }
+      if (!pLines.length) {
+        pLines.push(lines[i]);
+        i++;
+      }
+      blocks.push({ type: 'p', text: pLines.join('\n') });
+    }
+    if (!blocks.length) blocks.push({ type: 'p', text: '（空正文）' });
+    return blocks;
+  }
+
+  function headingCanvasSize(level) {
+    if (level <= 1) return 32;
+    if (level === 2) return 28;
+    if (level === 3) return 26;
+    return 24;
+  }
+
+  function layoutStyledBlock(ctx, text, maxWidth, size, weight) {
+    const paragraphs = String(text || '').split(/\n/);
+    const lines = [];
+    paragraphs.forEach(p => {
+      wrapCanvasSpans(ctx, parseInlineCanvasSpans(p), maxWidth, size, weight).forEach(row => lines.push(row));
     });
     return lines;
   }
 
-  function renderSingleNoteCanvas(note, palette, width = 720) {
+  function buildNoteCanvasLayout(note, palette, width) {
     const padX = 52;
     const padTop = 58;
     const padBottom = 50;
     const maxW = width - padX * 2;
     const title = note.title || (note.filename || '').replace(/\.md$/i, '') || '无标题';
-    const body = (note.content || '').trim() || '（空正文）';
-
     const measure = document.createElement('canvas').getContext('2d');
-    measure.font = 'bold 34px -apple-system, "PingFang SC", "Microsoft YaHei", sans-serif';
-    const titleLines = wrapCanvasLines(measure, title, maxW);
-    measure.font = '24px -apple-system, "PingFang SC", "Microsoft YaHei", sans-serif';
-    const bodyLines = wrapCanvasLines(measure, body, maxW);
+    const titleLines = wrapCanvasSpans(measure, [{ text: title, bold: true, italic: false, code: false, strike: false }], maxW, 34, 'bold');
+    const blocks = parseNoteCanvasBlocks(note.content);
+    const laid = [];
+    let y = padTop + 26 + titleLines.length * 46 + 18;
 
-    const estH = padTop + titleLines.length * 46 + 26 + bodyLines.length * 38 + 56 + padBottom;
-    const height = Math.min(12000, Math.max(360, estH));
+    blocks.forEach(block => {
+      if (block.type === 'heading') {
+        const size = headingCanvasSize(block.level);
+        const lines = layoutStyledBlock(measure, block.text, maxW, size, 'bold');
+        const lineH = Math.round(size * 1.42);
+        laid.push({ kind: 'text', x: padX, y, lines, size, weight: 'bold', color: palette.title, lineH });
+        y += lines.length * lineH + 10;
+        return;
+      }
+      if (block.type === 'hr') {
+        laid.push({ kind: 'hr', x: padX, y: y + 10, w: maxW, style: block.style });
+        y += 36;
+        return;
+      }
+      if (block.type === 'code') {
+        const size = 20;
+        const innerW = maxW - 24;
+        const rawLines = String(block.text || '').split('\n');
+        const lines = [];
+        rawLines.forEach(l => {
+          wrapCanvasSpans(measure, [{ text: l || ' ', bold: false, italic: false, code: true, strike: false }], innerW, size, 'normal')
+            .forEach(row => lines.push(row));
+        });
+        const lineH = 30;
+        const boxH = 16 + lines.length * lineH;
+        laid.push({ kind: 'code', x: padX, y, w: maxW, h: boxH, lines, size, lineH });
+        y += boxH + 12;
+        return;
+      }
+      if (block.type === 'quote') {
+        const size = 23;
+        const lines = layoutStyledBlock(measure, block.text, maxW - 28, size, 'normal');
+        const lineH = 34;
+        const boxH = 12 + lines.length * lineH;
+        laid.push({ kind: 'quote', x: padX, y, w: maxW, h: boxH, lines, size, lineH });
+        y += boxH + 12;
+        return;
+      }
+      if (block.type === 'ul' || block.type === 'ol' || block.type === 'task') {
+        const size = 24;
+        const lineH = 36;
+        const items = block.type === 'ol'
+          ? block.items.map(it => ({ mark: `${it.n}.`, text: it.text }))
+          : block.type === 'task'
+            ? block.items.map(it => ({ mark: it.checked ? '☑' : '☐', text: it.text }))
+            : block.items.map(it => ({ mark: '•', text: it }));
+        items.forEach(item => {
+          const lines = layoutStyledBlock(measure, item.text, maxW - 36, size, 'normal');
+          laid.push({ kind: 'li', x: padX, y, mark: item.mark, lines, size, lineH });
+          y += Math.max(1, lines.length) * lineH + 4;
+        });
+        y += 8;
+        return;
+      }
+      if (block.type === 'table') {
+        const cols = Math.max(1, block.headers.length);
+        const colW = maxW / cols;
+        const size = 20;
+        const lineH = 30;
+        const rows = [block.headers, ...block.rows];
+        const laidRows = rows.map(row => {
+          const cells = [];
+          let rowH = lineH + 10;
+          for (let c = 0; c < cols; c++) {
+            const lines = layoutStyledBlock(measure, row[c] || '', colW - 12, size, c === 0 && row === block.headers ? 'bold' : 'normal');
+            cells.push(lines);
+            rowH = Math.max(rowH, lines.length * lineH + 10);
+          }
+          return { cells, rowH, header: row === block.headers };
+        });
+        const tableH = laidRows.reduce((s, r) => s + r.rowH, 0);
+        laid.push({ kind: 'table', x: padX, y, w: maxW, colW, rows: laidRows, size, lineH, h: tableH });
+        y += tableH + 12;
+        return;
+      }
+      const size = 24;
+      const lineH = 38;
+      const lines = layoutStyledBlock(measure, block.text, maxW, size, 'normal');
+      laid.push({ kind: 'text', x: padX, y, lines, size, weight: 'normal', color: palette.body, lineH });
+      y += lines.length * lineH + 10;
+    });
+
+    const footerY = y + 28;
+    const height = Math.max(360, footerY + padBottom);
+    return { padX, padTop, padBottom, maxW, title, titleLines, laid, footerY, height, note };
+  }
+
+  function drawCanvasHr(ctx, x, y, w, style, color) {
+    ctx.save();
+    ctx.strokeStyle = color;
+    ctx.fillStyle = color;
+    ctx.lineWidth = style === 'double' ? 1.5 : 1.6;
+    if (style === 'dashed') {
+      ctx.setLineDash([8, 7]);
+      ctx.beginPath();
+      ctx.moveTo(x, y);
+      ctx.lineTo(x + w, y);
+      ctx.stroke();
+    } else if (style === 'double') {
+      ctx.beginPath();
+      ctx.moveTo(x, y - 3);
+      ctx.lineTo(x + w, y - 3);
+      ctx.moveTo(x, y + 3);
+      ctx.lineTo(x + w, y + 3);
+      ctx.stroke();
+    } else if (style === 'wavy') {
+      ctx.beginPath();
+      const amp = 4;
+      const wave = 18;
+      ctx.moveTo(x, y);
+      for (let px = 0; px <= w; px += 2) {
+        ctx.lineTo(x + px, y + Math.sin((px / wave) * Math.PI * 2) * amp);
+      }
+      ctx.stroke();
+    } else {
+      ctx.beginPath();
+      ctx.moveTo(x, y);
+      ctx.lineTo(x + w, y);
+      ctx.stroke();
+    }
+    ctx.restore();
+  }
+
+  function drawStyledCanvasLine(ctx, spans, x, y, palette, size, weight) {
+    let cx = x;
+    spans.forEach(span => {
+      ctx.font = shareSpanFont(span, size, weight);
+      const w = ctx.measureText(span.text).width;
+      if (span.code && span.text) {
+        ctx.fillStyle = palette.codeBg;
+        canvasRoundRect(ctx, cx - 3, y - size + 4, w + 8, size + 8, 5);
+        ctx.fill();
+      }
+      ctx.fillStyle = span.strike ? palette.muted : (span.bold || weight === 'bold' ? palette.title : palette.body);
+      ctx.fillText(span.text, cx, y);
+      if (span.strike && span.text) {
+        ctx.strokeStyle = palette.muted;
+        ctx.beginPath();
+        ctx.moveTo(cx, y - size * 0.35);
+        ctx.lineTo(cx + w, y - size * 0.35);
+        ctx.stroke();
+      }
+      cx += w + (span.code ? 6 : 0);
+    });
+  }
+
+  function paintNoteCanvasSlice(layout, palette, width, offsetY, sliceH, pageNo, pageCount) {
     const canvas = document.createElement('canvas');
     canvas.width = width;
-    canvas.height = height;
+    canvas.height = sliceH;
     const ctx = canvas.getContext('2d');
-
     ctx.fillStyle = palette.bg;
-    ctx.fillRect(0, 0, width, height);
+    ctx.fillRect(0, 0, width, sliceH);
+    ctx.save();
+    ctx.translate(0, -offsetY);
 
-    // 卡片底
     ctx.fillStyle = palette.card;
-    ctx.beginPath();
-    ctx.roundRect ? ctx.roundRect(22, 22, width - 44, height - 44, 24) : ctx.rect(22, 22, width - 44, height - 44);
+    canvasRoundRect(ctx, 22, 22, width - 44, layout.height - 44, 24);
     ctx.fill();
 
-    // 暖黄强调条
     ctx.fillStyle = '#F5A623';
-    ctx.fillRect(padX, padTop - 16, 48, 5);
+    ctx.fillRect(layout.padX, layout.padTop - 16, 48, 5);
 
-    let y = padTop + 26;
-    ctx.fillStyle = palette.title;
-    ctx.font = 'bold 34px -apple-system, "PingFang SC", "Microsoft YaHei", sans-serif';
-    titleLines.forEach(l => {
-      ctx.fillText(l, padX, y);
+    let y = layout.padTop + 26;
+    layout.titleLines.forEach(row => {
+      drawStyledCanvasLine(ctx, row, layout.padX, y, palette, 34, 'bold');
       y += 46;
     });
 
-    y += 14;
-    ctx.fillStyle = palette.body;
-    ctx.font = '24px -apple-system, "PingFang SC", "Microsoft YaHei", sans-serif';
-    bodyLines.forEach(l => {
-      if (y > height - padBottom - 40) return;
-      ctx.fillText(l, padX, y);
-      y += 38;
+    layout.laid.forEach(item => {
+      if (item.kind === 'text') {
+        item.lines.forEach((row, idx) => {
+          drawStyledCanvasLine(ctx, row, item.x, item.y + idx * item.lineH, palette, item.size, item.weight);
+        });
+      } else if (item.kind === 'hr') {
+        drawCanvasHr(ctx, item.x, item.y, item.w, item.style, palette.muted);
+      } else if (item.kind === 'code') {
+        ctx.fillStyle = palette.codeBg;
+        canvasRoundRect(ctx, item.x, item.y, item.w, item.h, 10);
+        ctx.fill();
+        item.lines.forEach((row, idx) => {
+          drawStyledCanvasLine(ctx, row, item.x + 12, item.y + 24 + idx * item.lineH, palette, item.size, 'normal');
+        });
+      } else if (item.kind === 'quote') {
+        ctx.fillStyle = palette.quoteBg;
+        canvasRoundRect(ctx, item.x, item.y, item.w, item.h, 8);
+        ctx.fill();
+        ctx.fillStyle = '#F5A623';
+        ctx.fillRect(item.x, item.y, 4, item.h);
+        item.lines.forEach((row, idx) => {
+          drawStyledCanvasLine(ctx, row, item.x + 16, item.y + 26 + idx * item.lineH, palette, item.size, 'normal');
+        });
+      } else if (item.kind === 'li') {
+        ctx.fillStyle = palette.body;
+        ctx.font = `24px ${SHARE_FONT}`;
+        ctx.fillText(item.mark, item.x, item.y);
+        item.lines.forEach((row, idx) => {
+          drawStyledCanvasLine(ctx, row, item.x + 36, item.y + idx * item.lineH, palette, item.size, 'normal');
+        });
+      } else if (item.kind === 'table') {
+        let ty = item.y;
+        item.rows.forEach(row => {
+          ctx.strokeStyle = palette.muted;
+          ctx.strokeRect(item.x, ty, item.w, row.rowH);
+          row.cells.forEach((lines, ci) => {
+            if (ci > 0) {
+              ctx.beginPath();
+              ctx.moveTo(item.x + ci * item.colW, ty);
+              ctx.lineTo(item.x + ci * item.colW, ty + row.rowH);
+              ctx.stroke();
+            }
+            lines.forEach((ln, li) => {
+              drawStyledCanvasLine(ctx, ln, item.x + ci * item.colW + 6, ty + 22 + li * item.lineH, palette, item.size, row.header ? 'bold' : 'normal');
+            });
+          });
+          ty += row.rowH;
+        });
+      }
     });
 
     ctx.fillStyle = palette.muted;
-    ctx.font = '19px -apple-system, "PingFang SC", "Microsoft YaHei", sans-serif';
-    const footer = `${B.getBaseName(note.folderPath || '')}  ·  ${formatEditorTime(note.updatedAt)}  ·  md笔记`;
-    ctx.fillText(footer, padX, height - padBottom);
-
+    ctx.font = `19px ${SHARE_FONT}`;
+    const pageLabel = pageCount > 1 ? `  ·  ${pageNo}/${pageCount}` : '';
+    const footer = `${B.getBaseName(layout.note.folderPath || '')}  ·  ${formatEditorTime(layout.note.updatedAt)}  ·  md笔记${pageLabel}`;
+    ctx.fillText(footer, layout.padX, layout.footerY);
+    ctx.restore();
     return canvas;
   }
 
-  function renderMergedNotesCanvas(notes, palette, width = 720) {
-    const partials = notes.map(n => renderSingleNoteCanvas(n, palette, width));
+  function renderSingleNoteCanvases(note, palette, width = 720) {
+    const layout = buildNoteCanvasLayout(note, palette, width);
+    if (layout.height <= SHARE_CANVAS_MAX_H) {
+      return [paintNoteCanvasSlice(layout, palette, width, 0, layout.height, 1, 1)];
+    }
+    const pages = [];
+    const pageCount = Math.ceil(layout.height / SHARE_CANVAS_MAX_H);
+    for (let i = 0; i < pageCount; i++) {
+      const offset = i * SHARE_CANVAS_MAX_H;
+      const sliceH = Math.min(SHARE_CANVAS_MAX_H, layout.height - offset);
+      pages.push(paintNoteCanvasSlice(layout, palette, width, offset, sliceH, i + 1, pageCount));
+    }
+    return pages;
+  }
+
+  function renderSingleNoteCanvas(note, palette, width = 720) {
+    return renderSingleNoteCanvases(note, palette, width)[0];
+  }
+
+  function stackCanvases(partials, palette, width) {
     const gap = 16;
-    const totalH = Math.min(12000, partials.reduce((s, c) => s + c.height, 0) + gap * Math.max(0, partials.length - 1));
-    const canvas = document.createElement('canvas');
-    canvas.width = width;
-    canvas.height = totalH;
-    const ctx = canvas.getContext('2d');
-    ctx.fillStyle = palette.bg;
-    ctx.fillRect(0, 0, width, totalH);
-    let y = 0;
+    const totalH = partials.reduce((s, c) => s + c.height, 0) + gap * Math.max(0, partials.length - 1);
+    if (totalH <= SHARE_CANVAS_MAX_H) {
+      const canvas = document.createElement('canvas');
+      canvas.width = width;
+      canvas.height = Math.max(360, totalH);
+      const ctx = canvas.getContext('2d');
+      ctx.fillStyle = palette.bg;
+      ctx.fillRect(0, 0, width, canvas.height);
+      let y = 0;
+      partials.forEach(c => {
+        ctx.drawImage(c, 0, y);
+        y += c.height + gap;
+      });
+      return [canvas];
+    }
+    const pages = [];
+    let current = [];
+    let used = 0;
     partials.forEach(c => {
-      if (y >= totalH) return;
-      ctx.drawImage(c, 0, y);
-      y += c.height + gap;
+      const need = c.height + (current.length ? gap : 0);
+      if (current.length && used + need > SHARE_CANVAS_MAX_H) {
+        pages.push(...stackCanvases(current, palette, width));
+        current = [c];
+        used = c.height;
+      } else {
+        current.push(c);
+        used += need;
+      }
     });
-    return canvas;
+    if (current.length) pages.push(...stackCanvases(current, palette, width));
+    return pages;
+  }
+
+  function renderMergedNotesCanvases(notes, palette, width = 720) {
+    const partials = [];
+    notes.forEach(n => {
+      renderSingleNoteCanvases(n, palette, width).forEach(c => partials.push(c));
+    });
+    return stackCanvases(partials, palette, width);
   }
 
   function canvasToBlob(canvas) {
-    return new Promise(resolve => canvas.toBlob(blob => resolve(blob), 'image/png'));
+    return new Promise((resolve, reject) => {
+      if (!canvas || !canvas.width || !canvas.height) {
+        reject(new Error('图片画布为空'));
+        return;
+      }
+      canvas.toBlob(blob => {
+        if (!blob || !blob.size) reject(new Error('图片生成失败'));
+        else resolve(blob);
+      }, 'image/png');
+    });
+  }
+
+  function uniqueShareFileName(base, ext, used) {
+    const safe = B.sanitizeFileName(base) || '便签';
+    let name = `${safe}${ext}`;
+    let i = 1;
+    while (used.has(name.toLowerCase())) {
+      name = `${safe}(${i})${ext}`;
+      i++;
+    }
+    used.add(name.toLowerCase());
+    return name;
   }
 
   async function renderNotesToImageFiles(notes, mergeLong) {
     const isLight = document.documentElement.getAttribute('data-theme') === 'light';
     const palette = isLight
-      ? { bg: '#F5F5F7', card: '#FFFFFF', title: '#1A1A1A', body: '#3A3A40', muted: '#8E8E93' }
-      : { bg: '#000000', card: '#1C1C1E', title: '#FFFFFF', body: '#D0D0D5', muted: '#7A7A80' };
+      ? { bg: '#F5F5F7', card: '#FFFFFF', title: '#1A1A1A', body: '#3A3A40', muted: '#8E8E93', codeBg: '#F0F0F3', quoteBg: 'rgba(245,166,35,0.12)' }
+      : { bg: '#000000', card: '#1C1C1E', title: '#FFFFFF', body: '#D0D0D5', muted: '#7A7A80', codeBg: '#2A2A2E', quoteBg: 'rgba(245,166,35,0.14)' };
 
     const items = [];
-    if (mergeLong && notes.length > 1) {
-      const c = renderMergedNotesCanvas(notes, palette);
-      const blob = await canvasToBlob(c);
+    const used = new Set();
+    const pushCanvas = async (canvas, baseName) => {
+      const blob = await canvasToBlob(canvas);
       items.push({
-        name: `md笔记合并_${notes.length}篇.png`,
-        dataUrl: c.toDataURL('image/png'),
+        name: uniqueShareFileName(baseName, '.png', used),
+        dataUrl: canvas.toDataURL('image/png'),
         blob
       });
+    };
+
+    if (mergeLong && notes.length > 1) {
+      const canvases = renderMergedNotesCanvases(notes, palette);
+      for (let i = 0; i < canvases.length; i++) {
+        const base = canvases.length > 1 ? `md笔记合并_${notes.length}篇_${i + 1}` : `md笔记合并_${notes.length}篇`;
+        await pushCanvas(canvases[i], base);
+      }
     } else {
       for (let i = 0; i < notes.length; i++) {
         const n = notes[i];
-        const c = renderSingleNoteCanvas(n, palette);
-        const blob = await canvasToBlob(c);
-        const safe = B.sanitizeFileName(n.title || `便签${i + 1}`) || `便签${i + 1}`;
-        items.push({ name: `${safe}.png`, dataUrl: c.toDataURL('image/png'), blob });
+        const canvases = renderSingleNoteCanvases(n, palette);
+        const base = n.title || `便签${i + 1}`;
+        for (let p = 0; p < canvases.length; p++) {
+          await pushCanvas(canvases[p], canvases.length > 1 ? `${base}_${p + 1}` : base);
+        }
       }
     }
     return items;
@@ -2595,6 +3052,17 @@
     });
   }
 
+  function normalizeShareMime(file) {
+    const name = String((file && file.name) || '');
+    const raw = String((file && file.type) || '').split(';')[0].trim().toLowerCase();
+    if (/\.md$/i.test(name) || raw === 'text/markdown' || raw === 'text/x-markdown') return 'text/plain';
+    if (/\.png$/i.test(name)) return 'image/png';
+    if (/\.docx$/i.test(name)) {
+      return 'application/vnd.openxmlformats-officedocument.wordprocessingml.document';
+    }
+    return raw || 'application/octet-stream';
+  }
+
   async function shareFilesToOtherApps(fileObjects, shareTitle = 'md笔记分享') {
     // Android 真机优先走 LocalMdFile.shareFiles（FileProvider + ACTION_SEND / ACTION_SEND_MULTIPLE）
     const nativeLocal = B.nativePlugin('LocalMdFile');
@@ -2604,7 +3072,7 @@
         for (const f of fileObjects) {
           payload.push({
             name: f.name,
-            mimeType: f.type || 'application/octet-stream',
+            mimeType: normalizeShareMime(f),
             base64: await blobToBase64(f)
           });
         }
@@ -2850,9 +3318,12 @@
     };
 
     $('shAsMd').onclick = async () => {
-      const files = notes.map(n => {
-        const fname = n.filename || `${B.sanitizeFileName(n.title || '便签')}.md`;
-        return new File([n.content || ''], fname, { type: 'text/markdown;charset=utf-8' });
+      const used = new Set();
+      const files = notes.map((n, idx) => {
+        const raw = n.filename || `${B.sanitizeFileName(n.title || '便签')}.md`;
+        const base = String(raw).replace(/\.md$/i, '') || `便签${idx + 1}`;
+        const fname = uniqueShareFileName(base, '.md', used);
+        return new File([n.content || ''], fname, { type: 'text/plain' });
       });
       const res = await shareFilesToOtherApps(files, titleText);
       closeModal();
@@ -2897,6 +3368,21 @@
           return t ? `${t}\n\n${b}` : b;
         })
         .join('\n\n———\n\n');
+      const nativeLocal = B.nativePlugin('LocalMdFile');
+      if (nativeLocal && nativeLocal.shareText) {
+        try {
+          await nativeLocal.shareText({ text, title: titleText });
+          closeModal();
+          if (ui.batchMode && ui.batchPurpose === 'share') {
+            exitBatchMode();
+            renderHome();
+          }
+          showToast('已拉起系统分享');
+          return;
+        } catch (err) {
+          console.warn('[MD便签] native text share failed:', err);
+        }
+      }
       try {
         if (navigator.share) {
           await navigator.share({ title: titleText, text });
@@ -2940,12 +3426,22 @@
     );
 
     const paint = async () => {
-      rendered = await renderNotesToImageFiles(notes, mergeLong);
       const strip = $('imgPreviewStrip');
-      if (!strip) return;
-      strip.innerHTML = rendered
-        .map(item => `<img class="share-preview-thumb ${rendered.length === 1 ? 'single' : ''}" src="${item.dataUrl}" alt="${escapeHtml(item.name)}">`)
-        .join('');
+      try {
+        rendered = await renderNotesToImageFiles(notes, mergeLong);
+        if (!strip) return;
+        if (!rendered.length) {
+          strip.innerHTML = '<p style="font-size:13px;color:var(--text-muted);margin:12px auto">图片生成失败，请重试</p>';
+          return;
+        }
+        strip.innerHTML = rendered
+          .map(item => `<img class="share-preview-thumb ${rendered.length === 1 ? 'single' : ''}" src="${item.dataUrl}" alt="${escapeHtml(item.name)}">`)
+          .join('');
+      } catch (err) {
+        rendered = [];
+        if (strip) strip.innerHTML = '<p style="font-size:13px;color:var(--text-muted);margin:12px auto">图片生成失败，请重试</p>';
+        showToast('图片生成失败，请重试');
+      }
     };
 
     $('imgShClose').onclick = closeModal;
@@ -2959,6 +3455,10 @@
     }
 
     $('btnSendImagesShare').onclick = async () => {
+      if (!rendered.length || rendered.some(r => !r.blob || !r.blob.size)) {
+        showToast('图片尚未生成成功，请重试');
+        return;
+      }
       const files = rendered.map(r => new File([r.blob], r.name, { type: 'image/png' }));
       const res = await shareFilesToOtherApps(files, `md笔记图片（${files.length}张）`);
       closeModal();

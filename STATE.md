@@ -1,12 +1,11 @@
 ## 已跑通功能
-- v1.6.0 已发版（`MdNotes-v1.6.0.apk`，`versionCode: 7`）：GitHub Actions 构建成功，Release 已挂 APK。
-- 去掉正文焦点黄框；冷启动进入「全部」；卡片时间改为最近一次改标题/正文的 `年/月/日 时:分`。
-- 编辑页底部新增分割线（实线/虚线/波浪线/双线）、圆点符号、数字符号；阅读视图可区分样式，长按分割线可删。
-- 合体在相邻篇之间插入 `---` 并保留 `## 标题`；拆分时切点上的四种分割线会去掉，篇内分割线保留。
-- 分享菜单新增「以 .docx 文件分享」，原图片 / `.md` / 纯文本分享保留。
+- 线上仍是 v1.6.0（`versionCode: 7`）。本分支修复图片分享与微信分享，待核对后再发版，版本号暂不改。
+- 图片分享按阅读视图绘制标题、加粗、代码、四种分割线、圆点/数字列表；超长笔记分页，不再在 12000px 处截断。
+- 空图/生成失败会提示重试；同名图片与 `.md` 分享文件会自动防重名。
+- 分享 `.md` 改为 `text/plain`，补 ClipData 与微信/企业微信读权限；已安装微信时钉在分享面板前列，企业微信紧随其后。
 ## 刚改文件路径
-- `package.json`、`package-lock.json`、`android/app/build.gradle`、`version.json`、`www/index.html`、`README.md`、`SPEC.md`、`AGENTS.md`、`STATE.md`
+- `www/js/app.js`、`android/app/src/main/java/com/youhu/mdnotes/LocalMdFilePlugin.java`、`android/app/src/main/AndroidManifest.xml`、`STATE.md`
 ## 遗留问题
-- 真机键盘、系统分享面板、Documents 落盘时间、长按删除分割线手感仍需装包后确认。
+- 真机系统分享面板排序受厂商限制，需装包确认微信是否稳定在最前、多图时微信是否只收首张。
 ## 下一步建议
-- 手机旧版 APP 内点「设置 → 检查版本更新」，或通过 Release / 4 条国内免翻墙通道覆盖升级 `v1.6.0`。
+- 核对通过后再升 v1.7.0 / versionCode 8 并发版；当前不要合并 main、不要发 Release。
