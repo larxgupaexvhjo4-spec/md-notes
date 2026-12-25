@@ -9,11 +9,11 @@
   - 备用（CDN 加速）：https://cdn.jsdelivr.net/gh/larxgupaexvhjo4-spec/md-notes@main/www/index.html
 - **安卓 APK 下载页（GitHub Release）**：
   - https://github.com/larxgupaexvhjo4-spec/md-notes/releases/latest
-- **国内免梯子直连下载 APK（v1.6.0）**：
-  - https://hk.gh-proxy.org/https://github.com/larxgupaexvhjo4-spec/md-notes/releases/download/v1.6.0/MdNotes-v1.6.0.apk
-  - https://gh-proxy.org/https://github.com/larxgupaexvhjo4-spec/md-notes/releases/download/v1.6.0/MdNotes-v1.6.0.apk
-  - https://gh-proxy.com/https://github.com/larxgupaexvhjo4-spec/md-notes/releases/download/v1.6.0/MdNotes-v1.6.0.apk
-  - https://ghproxy.net/https://github.com/larxgupaexvhjo4-spec/md-notes/releases/download/v1.6.0/MdNotes-v1.6.0.apk
+- **国内免梯子直连下载 APK（v1.7.0）**：
+  - https://hk.gh-proxy.org/https://github.com/larxgupaexvhjo4-spec/md-notes/releases/download/v1.7.0/MdNotes-v1.7.0.apk
+  - https://gh-proxy.org/https://github.com/larxgupaexvhjo4-spec/md-notes/releases/download/v1.7.0/MdNotes-v1.7.0.apk
+  - https://gh-proxy.com/https://github.com/larxgupaexvhjo4-spec/md-notes/releases/download/v1.7.0/MdNotes-v1.7.0.apk
+  - https://ghproxy.net/https://github.com/larxgupaexvhjo4-spec/md-notes/releases/download/v1.7.0/MdNotes-v1.7.0.apk
 
 ## 核心特性
 

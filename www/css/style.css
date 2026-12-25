@@ -1124,6 +1124,13 @@ mark.hl {
   font-size: 13.5px;
 }
 
+.share-wechat-hint {
+  margin: 8px 2px 0;
+  font-size: 12px;
+  line-height: 1.45;
+  color: var(--text-muted);
+}
+
 .path-code-box {
   padding: 10px 12px;
   border-radius: 12px;

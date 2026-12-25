@@ -1,12 +1,15 @@
 package com.youhu.mdnotes;
 
 import android.Manifest;
+import android.content.ClipData;
 import android.content.Context;
 import android.content.Intent;
 import android.content.pm.PackageManager;
+import android.content.pm.ResolveInfo;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Environment;
+import android.os.Parcelable;
 import android.provider.Settings;
 import android.util.Base64;
 import androidx.core.content.ContextCompat;
@@ -644,15 +647,19 @@ public class LocalMdFilePlugin extends Plugin {
 
                 ArrayList<Uri> uris = new ArrayList<>();
                 String commonMime = null;
+                java.util.HashSet<String> usedNames = new java.util.HashSet<>();
 
                 for (int i = 0; i < filesArr.length(); i++) {
                     JSONObject item = filesArr.getJSONObject(i);
                     String rawName = item.optString("name", "note_" + (i + 1) + ".md");
-                    String safeName = rawName.replaceAll("[/\\\\:*?\"<>|]", "_");
-                    String mime = item.optString("mimeType", "application/octet-stream");
+                    String safeName = uniqueShareCacheName(rawName.replaceAll("[/\\\\:*?\"<>|]", "_"), usedNames);
+                    String mime = normalizeShareMime(item.optString("mimeType", "application/octet-stream"), safeName);
                     String base64 = item.optString("base64", "");
 
                     byte[] bytes = Base64.decode(base64, Base64.DEFAULT);
+                    if (bytes == null || bytes.length == 0) {
+                        throw new IOException("分享文件内容为空: " + safeName);
+                    }
                     File outFile = new File(shareDir, safeName);
                     try (FileOutputStream fos = new FileOutputStream(outFile)) {
                         fos.write(bytes);
@@ -665,22 +672,9 @@ public class LocalMdFilePlugin extends Plugin {
                 }
 
                 final String finalMime = commonMime != null ? commonMime : "*/*";
-                Intent intent;
-                if (uris.size() == 1) {
-                    intent = new Intent(Intent.ACTION_SEND);
-                    intent.setType(finalMime);
-                    intent.putExtra(Intent.EXTRA_STREAM, uris.get(0));
-                } else {
-                    intent = new Intent(Intent.ACTION_SEND_MULTIPLE);
-                    intent.setType(finalMime);
-                    intent.putParcelableArrayListExtra(Intent.EXTRA_STREAM, uris);
-                }
-                intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
-
-                Intent chooser = Intent.createChooser(intent, title);
-                chooser.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
-                chooser.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
-                ctx.startActivity(chooser);
+                Intent intent = buildSendIntent(finalMime, uris, null);
+                grantShareUriPermissions(ctx, uris);
+                startShareChooser(ctx, intent, title, uris, null);
 
                 JSObject ret = new JSObject();
                 ret.put("ok", true);
@@ -690,6 +684,158 @@ public class LocalMdFilePlugin extends Plugin {
                 call.reject("唤起系统分享失败: " + ex.getMessage());
             }
         });
+    }
+
+    @PluginMethod
+    public void shareText(PluginCall call) {
+        final String text = call.getString("text", "");
+        final String title = call.getString("title", "分享便签");
+        if (text == null || text.trim().isEmpty()) {
+            call.reject("没有可分享的文本");
+            return;
+        }
+        executor.execute(() -> {
+            try {
+                Context ctx = getContext();
+                Intent intent = buildSendIntent("text/plain", null, text);
+                startShareChooser(ctx, intent, title, null, text);
+                JSObject ret = new JSObject();
+                ret.put("ok", true);
+                call.resolve(ret);
+            } catch (Exception ex) {
+                call.reject("唤起系统分享失败: " + ex.getMessage());
+            }
+        });
+    }
+
+    private String uniqueShareCacheName(String rawName, java.util.HashSet<String> used) {
+        String name = (rawName == null || rawName.trim().isEmpty()) ? "note.md" : rawName.trim();
+        String lower = name.toLowerCase();
+        if (!used.contains(lower)) {
+            used.add(lower);
+            return name;
+        }
+        int dot = name.lastIndexOf('.');
+        String base = dot > 0 ? name.substring(0, dot) : name;
+        String ext = dot > 0 ? name.substring(dot) : "";
+        int i = 1;
+        String next;
+        do {
+            next = base + "(" + i + ")" + ext;
+            i++;
+        } while (used.contains(next.toLowerCase()));
+        used.add(next.toLowerCase());
+        return next;
+    }
+
+    private String normalizeShareMime(String mime, String fileName) {
+        String clean = mime == null ? "" : mime.split(";")[0].trim().toLowerCase();
+        String lowerName = fileName == null ? "" : fileName.toLowerCase();
+        if (lowerName.endsWith(".md") || "text/markdown".equals(clean) || "text/x-markdown".equals(clean)) {
+            return "text/plain";
+        }
+        if (lowerName.endsWith(".png")) return "image/png";
+        if (clean.isEmpty()) return "application/octet-stream";
+        return clean;
+    }
+
+    private Intent buildSendIntent(String mime, ArrayList<Uri> uris, String text) {
+        Intent intent;
+        if (uris != null && uris.size() > 1) {
+            intent = new Intent(Intent.ACTION_SEND_MULTIPLE);
+            intent.setType(mime);
+            intent.putParcelableArrayListExtra(Intent.EXTRA_STREAM, uris);
+        } else {
+            intent = new Intent(Intent.ACTION_SEND);
+            intent.setType(mime);
+            if (uris != null && uris.size() == 1) {
+                intent.putExtra(Intent.EXTRA_STREAM, uris.get(0));
+            }
+        }
+        if (text != null) intent.putExtra(Intent.EXTRA_TEXT, text);
+        intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+        if (uris != null && !uris.isEmpty()) {
+            ClipData clip = ClipData.newUri(getContext().getContentResolver(), "mdnotes-share", uris.get(0));
+            for (int i = 1; i < uris.size(); i++) {
+                clip.addItem(new ClipData.Item(uris.get(i)));
+            }
+            intent.setClipData(clip);
+        }
+        return intent;
+    }
+
+    private void grantShareUriPermissions(Context ctx, ArrayList<Uri> uris) {
+        if (uris == null) return;
+        String[] pkgs = new String[] { "com.tencent.mm", "com.tencent.wework" };
+        for (Uri uri : uris) {
+            for (String pkg : pkgs) {
+                try {
+                    ctx.grantUriPermission(pkg, uri, Intent.FLAG_GRANT_READ_URI_PERMISSION);
+                } catch (Exception ignored) {
+                }
+            }
+        }
+    }
+
+    private boolean isPackageInstalled(Context ctx, String pkg) {
+        try {
+            ctx.getPackageManager().getPackageInfo(pkg, 0);
+            return true;
+        } catch (Exception ignored) {
+            return false;
+        }
+    }
+
+    private Intent resolvePinnedAppIntent(Context ctx, String pkg, Intent baseIntent, ArrayList<Uri> uris, String text) {
+        if (!isPackageInstalled(ctx, pkg)) return null;
+        String[] mimeTries = mimeFallbacks(baseIntent.getType());
+        for (String mime : mimeTries) {
+            Intent probe = buildSendIntent(mime, uris, text);
+            probe.setPackage(pkg);
+            List<ResolveInfo> hits = ctx.getPackageManager().queryIntentActivities(probe, PackageManager.MATCH_DEFAULT_ONLY);
+            if (hits != null && !hits.isEmpty()) {
+                ResolveInfo ri = hits.get(0);
+                Intent pinned = buildSendIntent(mime, uris, text);
+                pinned.setClassName(ri.activityInfo.packageName, ri.activityInfo.name);
+                pinned.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+                return pinned;
+            }
+        }
+        // 多文件时也把全部 URI 交给目标应用，避免只发出第一张却让用户以为已经全部发出
+        Intent fallback = buildSendIntent(mimeTries[mimeTries.length - 1], uris, text);
+        fallback.setPackage(pkg);
+        fallback.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+        return fallback;
+    }
+
+    private String[] mimeFallbacks(String mime) {
+        String clean = mime == null ? "*/*" : mime;
+        if (clean.startsWith("image/")) {
+            return new String[] { clean, "image/*", "*/*" };
+        }
+        if ("text/plain".equals(clean)) {
+            return new String[] { "text/plain", "*/*" };
+        }
+        if (clean.contains("wordprocessingml") || clean.contains("msword")) {
+            return new String[] { clean, "application/octet-stream", "*/*", "application/*" };
+        }
+        return new String[] { clean, "application/octet-stream", "*/*", "text/plain" };
+    }
+
+    private void startShareChooser(Context ctx, Intent intent, String title, ArrayList<Uri> uris, String text) {
+        ArrayList<Intent> initial = new ArrayList<>();
+        Intent wechat = resolvePinnedAppIntent(ctx, "com.tencent.mm", intent, uris, text);
+        if (wechat != null) initial.add(wechat);
+        Intent wecom = resolvePinnedAppIntent(ctx, "com.tencent.wework", intent, uris, text);
+        if (wecom != null) initial.add(wecom);
+
+        Intent chooser = Intent.createChooser(intent, title);
+        if (!initial.isEmpty()) {
+            chooser.putExtra(Intent.EXTRA_INITIAL_INTENTS, initial.toArray(new Parcelable[0]));
+        }
+        chooser.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+        chooser.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+        ctx.startActivity(chooser);
     }
 
     private void scanNormalTree(File dir, String relPrefix, JSArray folders, JSArray notes) throws IOException {
