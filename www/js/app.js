@@ -2000,7 +2000,7 @@
     return out.join('\n').replace(/\n{3,}/g, '\n\n').trim();
   }
 
-  // ===== v1.10.0 图表（柱状图 / 饼图 / 树状图）：填表创建、点按修改、一屏完整显示 =====
+  // ===== v1.10.0/v1.11.0 图表（柱状 / 饼图 / 折线 / 树状 / 热力 / 时间轴 / 四象限）：填表创建、点按修改、一屏完整显示 =====
   // 存储格式（由填表界面自动生成，用户无需手打）：
   //   ```chart          ```tree
   //   类型: 柱状图       A
@@ -2009,8 +2009,15 @@
   //   餐饮: 1200         C
   //   ```                 F
   //                     ```
+  // 热力图：类型: 热力图 / 年月: 2026-12 / 数据: 1:2,3:1,5:3（仅非零日，强度 1-3）
+  // 时间轴：类型: 时间轴 / 2026-12-26 | 标题 | 备注
+  // 四象限：类型: 四象限图 / 重要且紧急: 事项名
   const CHART_COLORS = ['#F5A623', '#2EC4B6', '#9B7EDE', '#4EA8DE', '#EF6F6C', '#7BC950', '#F284C5', '#5AD2F4'];
   const CHART_VIEW_W = 340; // SVG 逻辑宽度，实际按容器宽度等比缩放，永不横向滚动
+  const QUADRANT_LABELS = ['重要且紧急', '重要不紧急', '紧急不重要', '不重要不紧急'];
+  // 四象限显示位置（标准艾森豪威尔矩阵）：左上重要不紧急、右上重要且紧急、左下不重要不紧急、右下紧急不重要
+  const QUADRANT_DISPLAY_ORDER = [1, 0, 3, 2];
+  const QUADRANT_COLORS = ['#EF6F6C', '#F5A623', '#4EA8DE', '#7BC950'];
 
   function chartColor(i) {
     const n = CHART_COLORS.length;
@@ -2022,6 +2029,46 @@
     return String(Math.round(n * 100) / 100);
   }
 
+  function daysInMonth(year, month) {
+    return new Date(year, month, 0).getDate();
+  }
+
+  function heatmapStats(parsed) {
+    const dim = daysInMonth(parsed.year, parsed.month);
+    let count = 0;
+    let longest = 0;
+    let run = 0;
+    for (let d = 1; d <= dim; d++) {
+      if (parsed.days[d] > 0) {
+        count++;
+        run++;
+        longest = Math.max(longest, run);
+      } else {
+        run = 0;
+      }
+    }
+    const now = new Date();
+    let current = 0;
+    if (now.getFullYear() === parsed.year && now.getMonth() + 1 === parsed.month) {
+      let d = now.getDate();
+      if (!(parsed.days[d] > 0)) d--; // 今天还没打卡时，从昨天起算不断签
+      while (d >= 1 && parsed.days[d] > 0) {
+        current++;
+        d--;
+      }
+    }
+    return { count, longest, current };
+  }
+
+  function quadrantIndexOf(label) {
+    const t = String(label || '').replace(/\s+/g, '');
+    if (/重要.*紧急/.test(t) && !/不/.test(t)) return 0;
+    if (t === '重要不紧急') return 1;
+    if (t === '紧急不重要') return 2;
+    if (t === '不重要不紧急') return 3;
+    return -1;
+  }
+
   // 解析 chart / tree 代码块；数据无效返回 null，调用方降级为普通代码块
   function parseChartBlock(lang, codeLines) {
     const kind = String(lang || '').trim().toLowerCase();
@@ -2029,25 +2076,83 @@
     if (kind === 'chart') {
       let type = 'bar';
       let title = '';
+      let yearMonth = '';
+      let heatData = '';
       const rows = [];
+      const events = [];
+      const items = [];
       for (const raw of lines) {
         const line = raw.trim();
         if (!line) continue;
+        const typeMatch = line.match(/^(?:类型|type)[:：=]\s*(.+)$/i);
+        if (typeMatch) {
+          const val = typeMatch[1];
+          if (/热力|打卡|heatmap/i.test(val)) type = 'heatmap';
+          else if (/时间轴|timeline/i.test(val)) type = 'timeline';
+          else if (/四象限|quadrant/i.test(val)) type = 'quadrant';
+          else if (/折线|line/i.test(val)) type = 'line';
+          else if (/饼|pie/i.test(val)) type = 'pie';
+          else if (/柱|bar/i.test(val)) type = 'bar';
+          continue;
+        }
+        const titleMatch = line.match(/^(?:标题|title)[:：=]\s*(.*)$/i);
+        if (titleMatch) {
+          title = titleMatch[1].trim();
+          continue;
+        }
+        const ymMatch = line.match(/^(?:年月|月份|month)[:：=]\s*(\d{4})\s*[-/年]\s*(\d{1,2})\s*月?$/i);
+        if (ymMatch) {
+          yearMonth = `${ymMatch[1]}-${String(Number(ymMatch[2])).padStart(2, '0')}`;
+          continue;
+        }
+        const dataMatch = line.match(/^(?:数据|data)[:：=]\s*(.*)$/i);
+        if (dataMatch) {
+          heatData = dataMatch[1].trim();
+          continue;
+        }
+        // 时间轴行：日期 | 标题 | 备注
+        if (line.includes('|') || line.includes('｜')) {
+          const parts = line.split(/[|｜]/).map(x => x.trim());
+          if (parts.length >= 2 && parts[1]) {
+            events.push([parts[0], parts[1], parts.slice(2).join(' | ')]);
+            continue;
+          }
+        }
         const m = line.match(/^([^:：=]+)[:：=]\s*(.*)$/);
         if (!m) continue;
         const key = m[1].trim();
         const val = m[2].trim();
-        if (key === '类型' || key.toLowerCase() === 'type') {
-          if (/饼|pie/i.test(val)) type = 'pie';
-          else if (/柱|bar/i.test(val)) type = 'bar';
-          continue;
-        }
-        if (key === '标题' || key.toLowerCase() === 'title') {
-          title = val;
+        const qi = quadrantIndexOf(key);
+        if (qi >= 0 && val) {
+          items.push([val, qi]);
           continue;
         }
         const num = parseFloat(val.replace(/,/g, '').replace(/%$/, ''));
         if (key && Number.isFinite(num)) rows.push([key, num]);
+      }
+      if (type === 'heatmap') {
+        const ym = yearMonth.match(/^(\d{4})-(\d{2})$/);
+        if (!ym) return null;
+        const year = Number(ym[1]);
+        const month = Number(ym[2]);
+        if (year < 1970 || year > 2100 || month < 1 || month > 12) return null;
+        const dim = daysInMonth(year, month);
+        const days = {};
+        heatData.split(/[,，;；\s]+/).forEach(part => {
+          const dm = part.match(/^(\d{1,2})\s*[:：=]\s*(\d)$/);
+          if (!dm) return;
+          const day = Number(dm[1]);
+          const level = Math.min(3, Number(dm[2]));
+          if (day >= 1 && day <= dim && level > 0) days[day] = level;
+        });
+        return { kind: 'chart', type, title, year, month, days };
+      }
+      if (type === 'timeline') {
+        if (!events.length) return null;
+        return { kind: 'chart', type, title, events };
+      }
+      if (type === 'quadrant') {
+        return { kind: 'chart', type, title, items };
       }
       if (!rows.length) return null;
       if (type === 'pie' && !rows.some(r => r[1] > 0)) return null;
@@ -2087,11 +2192,34 @@
       });
       return ['```tree', ...body, '```'].join('\n');
     }
-    const body = [`类型: ${draft.type === 'pie' ? '饼图' : '柱状图'}`];
+    const typeLabel = {
+      bar: '柱状图', pie: '饼图', line: '折线图',
+      heatmap: '热力图', timeline: '时间轴', quadrant: '四象限图'
+    }[draft.type] || '柱状图';
+    const body = [`类型: ${typeLabel}`];
     if (draft.title && draft.title.trim()) body.push(`标题: ${draft.title.trim()}`);
-    draft.rows.forEach(r => {
-      body.push(`${String(r[0]).trim()}: ${formatChartValue(r[1])}`);
-    });
+    if (draft.type === 'heatmap') {
+      body.push(`年月: ${draft.heatYearMonth}`);
+      const parts = Object.keys(draft.heatDays || {})
+        .map(Number)
+        .filter(d => draft.heatDays[d] > 0)
+        .sort((a, b) => a - b)
+        .map(d => `${d}:${Math.min(3, draft.heatDays[d])}`);
+      body.push(`数据: ${parts.join(',')}`);
+    } else if (draft.type === 'timeline') {
+      draft.timelineRows.forEach(ev => {
+        const note = String(ev[2] || '').trim();
+        body.push(`${String(ev[0]).trim()} | ${String(ev[1]).trim()}${note ? ` | ${note}` : ''}`);
+      });
+    } else if (draft.type === 'quadrant') {
+      draft.quadrantRows.forEach(it => {
+        body.push(`${QUADRANT_LABELS[it[1]] || QUADRANT_LABELS[0]}: ${String(it[0]).trim()}`);
+      });
+    } else {
+      draft.rows.forEach(r => {
+        body.push(`${String(r[0]).trim()}: ${formatChartValue(r[1])}`);
+      });
+    }
     return ['```chart', ...body, '```'].join('\n');
   }
 
@@ -2100,6 +2228,24 @@
     const head = parsed.title ? `${parsed.title}\n` : '';
     if (parsed.kind === 'tree') {
       return head + parsed.nodes.map(n => `${'  '.repeat(n[1])}${n[0]}`).join('\n');
+    }
+    if (parsed.type === 'heatmap') {
+      const st = heatmapStats(parsed);
+      const dayList = Object.keys(parsed.days).map(Number).sort((a, b) => a - b)
+        .map(d => `${d}日(${parsed.days[d]})`).join('、');
+      return head + `${parsed.year}年${parsed.month}月打卡 ${st.count} 天，最长连续 ${st.longest} 天`
+        + (dayList ? `\n${dayList}` : '');
+    }
+    if (parsed.type === 'timeline') {
+      return head + parsed.events
+        .map(ev => `${ev[0]} ${ev[1]}${ev[2] ? `：${ev[2]}` : ''}`).join('\n');
+    }
+    if (parsed.type === 'quadrant') {
+      const lines = QUADRANT_LABELS.map((label, qi) => {
+        const names = parsed.items.filter(it => it[1] === qi).map(it => it[0]);
+        return `${label}：${names.length ? names.join('、') : '（无）'}`;
+      });
+      return head + lines.join('\n');
     }
     const total = parsed.rows.reduce((s, r) => s + (Number(r[1]) || 0), 0);
     const lines = parsed.rows.map(r => {
@@ -2341,6 +2487,141 @@
       + paths.join('') + shapes.join('') + '</svg>';
   }
 
+  function smoothLinePath(pts) {
+    if (pts.length === 1) return `M${pts[0][0].toFixed(1)} ${pts[0][1].toFixed(1)}`;
+    let d = `M${pts[0][0].toFixed(1)} ${pts[0][1].toFixed(1)}`;
+    for (let i = 0; i < pts.length - 1; i++) {
+      const p0 = pts[Math.max(0, i - 1)];
+      const p1 = pts[i];
+      const p2 = pts[i + 1];
+      const p3 = pts[Math.min(pts.length - 1, i + 2)];
+      const c1x = p1[0] + (p2[0] - p0[0]) / 6;
+      const c1y = p1[1] + (p2[1] - p0[1]) / 6;
+      const c2x = p2[0] - (p3[0] - p1[0]) / 6;
+      const c2y = p2[1] - (p3[1] - p1[1]) / 6;
+      d += ` C${c1x.toFixed(1)} ${c1y.toFixed(1)}, ${c2x.toFixed(1)} ${c2y.toFixed(1)}, ${p2[0].toFixed(1)} ${p2[1].toFixed(1)}`;
+    }
+    return d;
+  }
+
+  function renderLineChartSvg(rows, opts) {
+    const options = opts || {};
+    const W = CHART_VIEW_W;
+    const H = 212;
+    const plotLeft = 26;
+    const plotRight = W - 26;
+    const plotTop = 34;
+    const plotBottom = 166;
+    const values = rows.map(r => Number(r[1]) || 0);
+    let maxV = Math.max(...values);
+    let minV = Math.min(...values);
+    if (maxV === minV) { maxV += 1; minV -= 1; }
+    const pad = (maxV - minV) * 0.12;
+    maxV += pad;
+    minV -= pad;
+    const xOf = i => (rows.length === 1
+      ? W / 2
+      : plotLeft + (i / (rows.length - 1)) * (plotRight - plotLeft));
+    const yOf = v => plotBottom - ((v - minV) / (maxV - minV)) * (plotBottom - plotTop);
+    const pts = rows.map((r, i) => [xOf(i), yOf(Number(r[1]) || 0)]);
+    const gradId = `mdLineFill-${String(options.blockKey || 'form').replace(/[^a-zA-Z0-9_-]/g, '')}`;
+    const parts = [];
+    // 横向参考线
+    [0.25, 0.55, 0.85].forEach(f => {
+      const gy = plotTop + (plotBottom - plotTop) * f;
+      parts.push(`<line x1="10" y1="${gy.toFixed(1)}" x2="${W - 10}" y2="${gy.toFixed(1)}" class="md-chart-grid"/>`);
+    });
+    parts.push(`<line x1="10" y1="${plotBottom}" x2="${W - 10}" y2="${plotBottom}" class="md-chart-axis"/>`);
+    if (pts.length > 1) {
+      const lineD = smoothLinePath(pts);
+      parts.push(`<path d="${lineD} L${pts[pts.length - 1][0].toFixed(1)} ${plotBottom} L${pts[0][0].toFixed(1)} ${plotBottom} Z" fill="url(#${gradId})"/>`);
+      parts.push(`<path d="${lineD}" fill="none" stroke="#F5A623" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/>`);
+    }
+    const showValue = i => {
+      if (rows.length <= 10) return true;
+      const v = values[i];
+      return i === 0 || i === rows.length - 1 || v === Math.max(...values) || v === Math.min(...values);
+    };
+    const labelStep = Math.max(1, Math.ceil(rows.length / 7));
+    rows.forEach((r, i) => {
+      const [cx, cy] = pts[i];
+      parts.push(`<circle cx="${cx.toFixed(1)}" cy="${cy.toFixed(1)}" r="${rows.length > 24 ? 3 : 4.5}" class="md-line-dot"/>`);
+      if (showValue(i)) {
+        const vy = cy - 11 < 12 ? cy + 20 : cy - 11;
+        parts.push(`<text x="${cx.toFixed(1)}" y="${vy.toFixed(1)}" text-anchor="middle" font-size="11.5" font-weight="700" class="md-chart-value">${escapeHtml(formatChartValue(r[1]))}</text>`);
+      }
+      if (i % labelStep === 0 || i === rows.length - 1) {
+        const slot = rows.length > 1 ? (plotRight - plotLeft) / Math.max(1, Math.ceil(rows.length / labelStep)) : W;
+        const label = wrapSvgLabel(r[0], Math.max(2.2, slot / 12), 1)[0];
+        const anchor = i === 0 && rows.length > 1 ? 'start' : i === rows.length - 1 && rows.length > 1 ? 'end' : 'middle';
+        const lx = anchor === 'start' ? Math.max(2, cx - 4) : anchor === 'end' ? Math.min(W - 2, cx + 4) : cx;
+        parts.push(`<text x="${lx.toFixed(1)}" y="${plotBottom + 22}" text-anchor="${anchor}" font-size="11.5" class="md-chart-label">${escapeHtml(label)}</text>`);
+      }
+    });
+    return `<svg class="md-chart-svg" viewBox="0 0 ${W} ${H}" role="img" aria-label="折线图">`
+      + `<defs><linearGradient id="${gradId}" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#F5A623" stop-opacity="0.32"/><stop offset="1" stop-color="#F5A623" stop-opacity="0.02"/></linearGradient></defs>`
+      + parts.join('') + '</svg>';
+  }
+
+  function renderHeatmapHtml(parsed, opts) {
+    const options = opts || {};
+    const dim = daysInMonth(parsed.year, parsed.month);
+    const firstOffset = (new Date(parsed.year, parsed.month - 1, 1).getDay() + 6) % 7; // 周一为首列
+    const now = new Date();
+    const isCurrentMonth = now.getFullYear() === parsed.year && now.getMonth() + 1 === parsed.month;
+    const today = isCurrentMonth ? now.getDate() : -1;
+    const st = heatmapStats(parsed);
+    const cells = [];
+    ['一', '二', '三', '四', '五', '六', '日'].forEach(w => {
+      cells.push(`<div class="md-heat-weekday">${w}</div>`);
+    });
+    for (let i = 0; i < firstOffset; i++) cells.push('<div class="md-heat-cell md-heat-blank"></div>');
+    for (let d = 1; d <= dim; d++) {
+      const level = parsed.days[d] || 0;
+      const cls = `md-heat-cell md-heat-l${level}${d === today ? ' md-heat-today' : ''}`;
+      if (options.dayAttr) {
+        cells.push(`<button type="button" class="${cls}" ${options.dayAttr}="${d}" aria-label="${d}日 强度${level}">${d}</button>`);
+      } else {
+        cells.push(`<div class="${cls}">${d}</div>`);
+      }
+    }
+    const summary = `${parsed.year}年${parsed.month}月 · 打卡 ${st.count} 天 · 最长连续 ${st.longest} 天`
+      + (isCurrentMonth && st.current > 0 ? ` · 当前连续 ${st.current} 天` : '');
+    return `<div class="md-heat-summary">${escapeHtml(summary)}</div>`
+      + `<div class="md-heat-grid">${cells.join('')}</div>`
+      + '<div class="md-heat-legend"><span>少</span>'
+      + '<span class="md-heat-swatch md-heat-l0"></span><span class="md-heat-swatch md-heat-l1"></span>'
+      + '<span class="md-heat-swatch md-heat-l2"></span><span class="md-heat-swatch md-heat-l3"></span>'
+      + '<span>多</span></div>';
+  }
+
+  function renderTimelineHtml(parsed) {
+    const items = parsed.events.map(ev => `
+      <div class="md-timeline-item">
+        <div class="md-timeline-date">${escapeHtml(ev[0])}</div>
+        <div class="md-timeline-dot"></div>
+        <div class="md-timeline-body">
+          <div class="md-timeline-title">${escapeHtml(ev[1])}</div>
+          ${ev[2] ? `<div class="md-timeline-note">${escapeHtml(ev[2])}</div>` : ''}
+        </div>
+      </div>`).join('');
+    return `<div class="md-timeline">${items}</div>`;
+  }
+
+  function renderQuadrantHtml(parsed) {
+    const cells = QUADRANT_DISPLAY_ORDER.map(qi => {
+      const names = parsed.items.filter(it => it[1] === qi).map(it => it[0]);
+      const pills = names.length
+        ? names.map(n => `<span class="md-quad-pill">${escapeHtml(n)}</span>`).join('')
+        : '<span class="md-quad-empty">暂无事项</span>';
+      return `<div class="md-quad-cell md-quad-q${qi}">
+        <div class="md-quad-label" style="color:${QUADRANT_COLORS[qi]}">${QUADRANT_LABELS[qi]}</div>
+        <div class="md-quad-pills">${pills}</div>
+      </div>`;
+    }).join('');
+    return `<div class="md-quad-grid">${cells}</div>`;
+  }
+
   function renderChartInnerHtml(parsed, opts) {
     const options = opts || {};
     const titleHtml = parsed.title
@@ -2349,6 +2630,10 @@
     let body = '';
     if (parsed.kind === 'tree') body = renderTreeSvg(parsed.nodes, options);
     else if (parsed.type === 'pie') body = renderPieChartHtml(parsed.rows);
+    else if (parsed.type === 'line') body = renderLineChartSvg(parsed.rows, options);
+    else if (parsed.type === 'heatmap') body = renderHeatmapHtml(parsed, options.interactive ? { dayAttr: 'data-heat-day' } : {});
+    else if (parsed.type === 'timeline') body = renderTimelineHtml(parsed);
+    else if (parsed.type === 'quadrant') body = renderQuadrantHtml(parsed);
     else body = renderBarChartSvg(parsed.rows);
     return titleHtml + body;
   }
@@ -2404,23 +2689,39 @@
   function openChartEditor(opts) {
     const options = opts || {};
     const isEdit = options.mode === 'edit';
+    const now = new Date();
+    const todayStr = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
     const draft = {
       type: 'bar',
       title: '',
       rows: [['分类一', 100], ['分类二', 60], ['分类三', 30]],
-      treeRows: [['主题', 0], ['分支一', 1], ['分支二', 1]]
+      treeRows: [['主题', 0], ['分支一', 1], ['分支二', 1]],
+      heatYearMonth: todayStr.slice(0, 7),
+      heatDays: {},
+      timelineRows: [[todayStr, '新事件', '']],
+      quadrantRows: [['待办事项', 0], ['长期目标', 1], ['临时事务', 2], ['可有可无', 3]]
     };
-    let rowsTouched = false;
-    let treeTouched = false;
+    const touched = { rows: false, tree: false, heat: false, timeline: false, quadrant: false };
     if (isEdit && options.parsed) {
-      draft.type = options.parsed.type;
-      draft.title = options.parsed.title || '';
-      if (options.parsed.kind === 'tree') {
-        draft.treeRows = options.parsed.nodes.map(n => [n[0], n[1]]);
-        treeTouched = true;
+      const parsed = options.parsed;
+      draft.type = parsed.type;
+      draft.title = parsed.title || '';
+      if (parsed.kind === 'tree') {
+        draft.treeRows = parsed.nodes.map(n => [n[0], n[1]]);
+        touched.tree = true;
+      } else if (parsed.type === 'heatmap') {
+        draft.heatYearMonth = `${parsed.year}-${String(parsed.month).padStart(2, '0')}`;
+        draft.heatDays = { ...parsed.days };
+        touched.heat = true;
+      } else if (parsed.type === 'timeline') {
+        draft.timelineRows = parsed.events.map(ev => [ev[0], ev[1], ev[2] || '']);
+        touched.timeline = true;
+      } else if (parsed.type === 'quadrant') {
+        draft.quadrantRows = parsed.items.map(it => [it[0], it[1]]);
+        touched.quadrant = true;
       } else {
-        draft.rows = options.parsed.rows.map(r => [r[0], r[1]]);
-        rowsTouched = true;
+        draft.rows = parsed.rows.map(r => [r[0], r[1]]);
+        touched.rows = true;
       }
     }
     let deleteArmed = false;
@@ -2435,6 +2736,34 @@
         }
         return { kind: 'tree', type: 'tree', title: draft.title.trim(), nodes };
       }
+      if (draft.type === 'heatmap') {
+        const ym = String(draft.heatYearMonth || '').match(/^(\d{4})-(\d{2})$/);
+        if (!ym) return null;
+        const year = Number(ym[1]);
+        const month = Number(ym[2]);
+        if (month < 1 || month > 12) return null;
+        const dim = daysInMonth(year, month);
+        const days = {};
+        Object.keys(draft.heatDays || {}).forEach(k => {
+          const d = Number(k);
+          const level = Math.min(3, Number(draft.heatDays[k]) || 0);
+          if (d >= 1 && d <= dim && level > 0) days[d] = level;
+        });
+        return { kind: 'chart', type: 'heatmap', title: draft.title.trim(), year, month, days };
+      }
+      if (draft.type === 'timeline') {
+        const events = draft.timelineRows
+          .filter(ev => String(ev[1]).trim())
+          .map(ev => [String(ev[0]).trim() || todayStr, String(ev[1]).trim(), String(ev[2] || '').trim()]);
+        if (!events.length) return null;
+        return { kind: 'chart', type: 'timeline', title: draft.title.trim(), events };
+      }
+      if (draft.type === 'quadrant') {
+        const items = draft.quadrantRows
+          .filter(it => String(it[0]).trim())
+          .map(it => [String(it[0]).trim(), Math.max(0, Math.min(3, Number(it[1]) || 0))]);
+        return { kind: 'chart', type: 'quadrant', title: draft.title.trim(), items };
+      }
       const rows = draft.rows
         .filter(r => String(r[0]).trim() && Number.isFinite(Number(r[1])))
         .map(r => [String(r[0]).trim(), Number(r[1])]);
@@ -2447,7 +2776,9 @@
       const typeBtn = (type, label) =>
         `<button type="button" class="chart-type-btn ${draft.type === type ? 'active' : ''}" data-chart-type="${type}">${label}</button>`;
       let rowsHtml = '';
+      let addLabel = '＋ 添加一项数据';
       if (draft.type === 'tree') {
+        addLabel = '＋ 添加一个节点';
         rowsHtml = draft.treeRows.map((n, i) => `
           <div class="chart-form-row" style="margin-left:${Math.min(n[1], 6) * 18}px">
             <span class="chart-form-dot" style="background:${n[1] === 0 ? '#F5A623' : chartColor(Math.max(1, n[1]))}"></span>
@@ -2458,6 +2789,41 @@
             <button type="button" class="chart-form-mini" data-tree-del="${i}" aria-label="删除节点">×</button>
           </div>`).join('')
           + '<p class="chart-form-tip">‹ › 调整层级，＋ 给这个节点添加子节点，可以一直分叉下去。</p>';
+      } else if (draft.type === 'heatmap') {
+        addLabel = '清空本月打卡';
+        const parsed = draftParsed();
+        rowsHtml = `
+          <div class="chart-form-row">
+            <span class="chart-form-dot" style="background:#F5A623"></span>
+            <input class="chart-form-input" id="chartHeatMonth" type="month" value="${escapeHtml(draft.heatYearMonth)}">
+          </div>
+          ${parsed ? renderHeatmapHtml(parsed, { dayAttr: 'data-heat-form-day' }) : ''}
+          <p class="chart-form-tip">点日期格子切换强度：无 → 浅 → 中 → 深 → 无。</p>`;
+      } else if (draft.type === 'timeline') {
+        addLabel = '＋ 添加一个事件';
+        rowsHtml = draft.timelineRows.map((ev, i) => `
+          <div class="chart-form-event">
+            <div class="chart-form-row">
+              <input class="chart-form-input chart-form-date" data-tl-date="${i}" type="date" value="${escapeHtml(/^\d{4}-\d{2}-\d{2}$/.test(ev[0]) ? ev[0] : '')}">
+              <input class="chart-form-input" data-tl-title="${i}" value="${escapeHtml(ev[1])}" placeholder="事件标题" autocomplete="off">
+              <button type="button" class="chart-form-mini" data-tl-up="${i}" aria-label="上移">↑</button>
+              <button type="button" class="chart-form-mini" data-tl-down="${i}" aria-label="下移">↓</button>
+              <button type="button" class="chart-form-mini" data-tl-del="${i}" aria-label="删除事件">×</button>
+            </div>
+            <input class="chart-form-input chart-form-note" data-tl-note="${i}" value="${escapeHtml(ev[2] || '')}" placeholder="备注（可不填）" autocomplete="off">
+          </div>`).join('')
+          + '<p class="chart-form-tip">↑ ↓ 调整顺序，时间轴按这里的顺序从上到下显示。</p>';
+      } else if (draft.type === 'quadrant') {
+        addLabel = '＋ 添加一个事项';
+        rowsHtml = draft.quadrantRows.map((it, i) => `
+          <div class="chart-form-row">
+            <span class="chart-form-dot" style="background:${QUADRANT_COLORS[it[1]]}"></span>
+            <input class="chart-form-input" data-quad-name="${i}" value="${escapeHtml(it[0])}" placeholder="事项名称" autocomplete="off">
+            <select class="chart-form-input chart-form-select" data-quad-q="${i}">
+              ${QUADRANT_LABELS.map((label, qi) => `<option value="${qi}"${qi === it[1] ? ' selected' : ''}>${label}</option>`).join('')}
+            </select>
+            <button type="button" class="chart-form-mini" data-quad-del="${i}" aria-label="删除事项">×</button>
+          </div>`).join('');
       } else {
         rowsHtml = draft.rows.map((r, i) => `
           <div class="chart-form-row">
@@ -2475,10 +2841,10 @@
             <h3 class="sheet-title">${isEdit ? '编辑图表' : '插入图表'}</h3>
             <button class="pill-action-btn" id="chartCancel">取消</button>
           </div>
-          <div class="chart-type-seg">${typeBtn('bar', '柱状图')}${typeBtn('pie', '饼图')}${typeBtn('tree', '树状图')}</div>
+          <div class="chart-type-seg">${typeBtn('bar', '柱状图')}${typeBtn('pie', '饼图')}${typeBtn('line', '折线图')}${typeBtn('tree', '树状图')}${typeBtn('heatmap', '热力图')}${typeBtn('timeline', '时间轴')}${typeBtn('quadrant', '四象限')}</div>
           <input class="chart-form-input chart-form-title" id="chartTitleInput" value="${escapeHtml(draft.title)}" placeholder="图表标题（可不填）" autocomplete="off">
           <div class="chart-form-rows">${rowsHtml}</div>
-          <button type="button" class="chart-form-add" id="chartAddRow">${draft.type === 'tree' ? '＋ 添加一个节点' : '＋ 添加一项数据'}</button>
+          <button type="button" class="chart-form-add" id="chartAddRow">${addLabel}</button>
           <div class="chart-form-preview-label">实时预览 · 自动适配屏幕宽度</div>
           <div class="chart-form-preview md-chart-block" id="chartPreview"></div>
           <div class="sheet-btn-row chart-form-actions">
@@ -2494,7 +2860,7 @@
         const parsed = draftParsed();
         previewEl.innerHTML = parsed
           ? renderChartInnerHtml(parsed, { interactive: false, blockKey: 'form' })
-          : '<p class="chart-form-empty">填好名称和数值后，这里会显示预览。</p>';
+          : '<p class="chart-form-empty">填好内容后，这里会显示预览。</p>';
       };
       refreshPreview();
 
@@ -2507,12 +2873,19 @@
         btn.onclick = () => {
           const next = btn.getAttribute('data-chart-type');
           if (next === draft.type) return;
-          if (next === 'tree' && !treeTouched && draft.rows.length) {
+          // 不兼容类型之间切换时，用已有名称播种默认值；已填过的数据保留在会话内
+          if (next === 'tree' && !touched.tree && draft.rows.length) {
             draft.treeRows = [[draft.title.trim() || '主题', 0], ...draft.rows.map(r => [String(r[0]), 1])];
           }
-          if (next !== 'tree' && !rowsTouched && draft.treeRows.length > 1) {
+          if (['bar', 'pie', 'line'].includes(next) && !touched.rows && draft.treeRows.length > 1) {
             draft.rows = draft.treeRows.filter(n => n[1] === 1).map((n, i) => [String(n[0]), [100, 60, 30][i] || 20]);
             if (!draft.rows.length) draft.rows = [['分类一', 100]];
+          }
+          if (next === 'timeline' && !touched.timeline && draft.rows.length) {
+            draft.timelineRows = draft.rows.map(r => [todayStr, String(r[0]), '']);
+          }
+          if (next === 'quadrant' && !touched.quadrant && draft.rows.length) {
+            draft.quadrantRows = draft.rows.map((r, i) => [String(r[0]), i % 4]);
           }
           draft.type = next;
           deleteArmed = false;
@@ -2522,10 +2895,19 @@
       $('chartAddRow').onclick = () => {
         if (draft.type === 'tree') {
           draft.treeRows.push(['新节点', 1]);
-          treeTouched = true;
+          touched.tree = true;
+        } else if (draft.type === 'heatmap') {
+          draft.heatDays = {};
+          touched.heat = true;
+        } else if (draft.type === 'timeline') {
+          draft.timelineRows.push([todayStr, '新事件', '']);
+          touched.timeline = true;
+        } else if (draft.type === 'quadrant') {
+          draft.quadrantRows.push(['新事项', 0]);
+          touched.quadrant = true;
         } else {
           draft.rows.push([`分类${draft.rows.length + 1}`, 20]);
-          rowsTouched = true;
+          touched.rows = true;
         }
         renderForm();
       };
@@ -2533,51 +2915,114 @@
       document.querySelectorAll('[data-row-name]').forEach(inp => {
         inp.oninput = () => {
           draft.rows[Number(inp.getAttribute('data-row-name'))][0] = inp.value;
-          rowsTouched = true;
+          touched.rows = true;
           refreshPreview();
         };
       });
       document.querySelectorAll('[data-row-value]').forEach(inp => {
         inp.oninput = () => {
           draft.rows[Number(inp.getAttribute('data-row-value'))][1] = inp.value === '' ? '' : Number(inp.value);
-          rowsTouched = true;
+          touched.rows = true;
           refreshPreview();
         };
       });
       document.querySelectorAll('[data-row-del]').forEach(btn => {
         btn.onclick = () => {
           draft.rows.splice(Number(btn.getAttribute('data-row-del')), 1);
-          rowsTouched = true;
+          touched.rows = true;
           renderForm();
         };
       });
       document.querySelectorAll('[data-tree-name]').forEach(inp => {
         inp.oninput = () => {
           draft.treeRows[Number(inp.getAttribute('data-tree-name'))][0] = inp.value;
-          treeTouched = true;
+          touched.tree = true;
           refreshPreview();
         };
       });
-      const bindTreeBtn = (attr, fn) => {
+      const bindBtn = (attr, fn) => {
         document.querySelectorAll(`[${attr}]`).forEach(btn => {
           btn.onclick = () => {
             fn(Number(btn.getAttribute(attr)));
-            treeTouched = true;
             renderForm();
           };
         });
       };
-      bindTreeBtn('data-tree-out', i => {
+      bindBtn('data-tree-out', i => {
+        touched.tree = true;
         if (i > 0) draft.treeRows[i][1] = Math.max(1, draft.treeRows[i][1] - 1);
       });
-      bindTreeBtn('data-tree-in', i => {
+      bindBtn('data-tree-in', i => {
+        touched.tree = true;
         if (i > 0) draft.treeRows[i][1] = Math.min(draft.treeRows[i - 1][1] + 1, draft.treeRows[i][1] + 1);
       });
-      bindTreeBtn('data-tree-child', i => {
+      bindBtn('data-tree-child', i => {
+        touched.tree = true;
         draft.treeRows.splice(i + 1, 0, ['新节点', draft.treeRows[i][1] + 1]);
       });
-      bindTreeBtn('data-tree-del', i => {
+      bindBtn('data-tree-del', i => {
+        touched.tree = true;
         if (draft.treeRows.length > 1) draft.treeRows.splice(i, 1);
+      });
+
+      if (draft.type === 'heatmap') {
+        const monthInput = $('chartHeatMonth');
+        if (monthInput) {
+          monthInput.onchange = () => {
+            if (/^\d{4}-\d{2}$/.test(monthInput.value)) {
+              draft.heatYearMonth = monthInput.value;
+              touched.heat = true;
+              renderForm();
+            }
+          };
+        }
+        document.querySelectorAll('[data-heat-form-day]').forEach(cell => {
+          cell.onclick = () => {
+            const day = Number(cell.getAttribute('data-heat-form-day'));
+            const next = ((draft.heatDays[day] || 0) + 1) % 4;
+            if (next === 0) delete draft.heatDays[day];
+            else draft.heatDays[day] = next;
+            touched.heat = true;
+            renderForm();
+          };
+        });
+      }
+
+      const bindInput = (attr, fn) => {
+        document.querySelectorAll(`[${attr}]`).forEach(inp => {
+          inp.oninput = () => {
+            fn(Number(inp.getAttribute(attr)), inp.value);
+            refreshPreview();
+          };
+        });
+      };
+      bindInput('data-tl-date', (i, v) => { draft.timelineRows[i][0] = v; touched.timeline = true; });
+      bindInput('data-tl-title', (i, v) => { draft.timelineRows[i][1] = v; touched.timeline = true; });
+      bindInput('data-tl-note', (i, v) => { draft.timelineRows[i][2] = v; touched.timeline = true; });
+      bindBtn('data-tl-up', i => {
+        touched.timeline = true;
+        if (i > 0) [draft.timelineRows[i - 1], draft.timelineRows[i]] = [draft.timelineRows[i], draft.timelineRows[i - 1]];
+      });
+      bindBtn('data-tl-down', i => {
+        touched.timeline = true;
+        if (i < draft.timelineRows.length - 1) [draft.timelineRows[i + 1], draft.timelineRows[i]] = [draft.timelineRows[i], draft.timelineRows[i + 1]];
+      });
+      bindBtn('data-tl-del', i => {
+        touched.timeline = true;
+        if (draft.timelineRows.length > 1) draft.timelineRows.splice(i, 1);
+      });
+
+      bindInput('data-quad-name', (i, v) => { draft.quadrantRows[i][0] = v; touched.quadrant = true; });
+      document.querySelectorAll('[data-quad-q]').forEach(sel => {
+        sel.onchange = () => {
+          draft.quadrantRows[Number(sel.getAttribute('data-quad-q'))][1] = Number(sel.value);
+          touched.quadrant = true;
+          renderForm();
+        };
+      });
+      bindBtn('data-quad-del', i => {
+        touched.quadrant = true;
+        draft.quadrantRows.splice(i, 1);
       });
 
       if (isEdit) {
@@ -2594,12 +3039,27 @@
       $('chartSave').onclick = () => {
         const parsed = draftParsed();
         if (!parsed) {
-          showToast(draft.type === 'pie' ? '饼图至少需要一项大于 0 的数据' : '请先填好名称和数值');
+          showToast(draft.type === 'pie'
+            ? '饼图至少需要一项大于 0 的数据'
+            : draft.type === 'timeline' ? '请先填好事件标题' : '请先填好名称和数值');
           return;
         }
-        const cleanDraft = parsed.kind === 'tree'
-          ? { type: 'tree', title: parsed.title, treeRows: parsed.nodes }
-          : { type: parsed.type, title: parsed.title, rows: parsed.rows };
+        let cleanDraft;
+        if (parsed.kind === 'tree') {
+          cleanDraft = { type: 'tree', title: parsed.title, treeRows: parsed.nodes };
+        } else if (parsed.type === 'heatmap') {
+          cleanDraft = {
+            type: 'heatmap', title: parsed.title,
+            heatYearMonth: `${parsed.year}-${String(parsed.month).padStart(2, '0')}`,
+            heatDays: parsed.days
+          };
+        } else if (parsed.type === 'timeline') {
+          cleanDraft = { type: 'timeline', title: parsed.title, timelineRows: parsed.events };
+        } else if (parsed.type === 'quadrant') {
+          cleanDraft = { type: 'quadrant', title: parsed.title, quadrantRows: parsed.items };
+        } else {
+          cleanDraft = { type: parsed.type, title: parsed.title, rows: parsed.rows };
+        }
         const blockText = serializeChartBlock(cleanDraft);
         closeModal();
         if (isEdit) {
@@ -3467,16 +3927,62 @@
     return { padX, padTop, padBottom, maxW, title, titleLines, laid, footerY, height, note };
   }
 
-  // ===== v1.10.0 分享图片中的图表绘制（与阅读视图同一套数据） =====
+  // ===== v1.10.0/v1.11.0 分享图片中的图表绘制（与阅读视图同一套数据） =====
+  function canvasTimelineHeights(parsed, innerW) {
+    const textW = Math.max(160, innerW - 216);
+    return parsed.events.map(ev => {
+      const titleLines = wrapSvgLabel(ev[1], textW / 24, 6).length;
+      const noteLines = ev[2] ? wrapSvgLabel(ev[2], textW / 22, 12).length : 0;
+      return Math.max(66, titleLines * 34 + noteLines * 31 + 22);
+    });
+  }
+
+  function canvasQuadrantCellHeight(parsed, cellW) {
+    let maxH = 158;
+    QUADRANT_LABELS.forEach((label, qi) => {
+      const names = parsed.items.filter(it => it[1] === qi).map(it => it[0]);
+      let rowW = 0;
+      let rows = names.length ? 1 : 1;
+      names.forEach(name => {
+        const units = [...String(name)].reduce((s, ch) => s + (/[\u1100-\u9fff\uf900-\ufaff\uff00-\uffef]/.test(ch) ? 1 : 0.55), 0);
+        const pillW = Math.min(cellW - 36, units * 22 + 34);
+        if (rowW > 0 && rowW + pillW + 10 > cellW - 36) {
+          rows++;
+          rowW = pillW;
+        } else {
+          rowW += (rowW ? 10 : 0) + pillW;
+        }
+      });
+      maxH = Math.max(maxH, 64 + rows * 44 + 18);
+    });
+    return maxH;
+  }
+
   function canvasChartHeight(parsed, maxW) {
     const titleH = parsed.title ? 44 : 8;
+    const innerW = maxW - 52;
     if (parsed.kind === 'tree') {
       const maxLevel = Math.max(...parsed.nodes.map(n => n[1]), 0);
       return titleH + (maxLevel + 1) * 104 + 16;
     }
+    if (parsed.type === 'heatmap') {
+      const dim = daysInMonth(parsed.year, parsed.month);
+      const firstOffset = (new Date(parsed.year, parsed.month - 1, 1).getDay() + 6) % 7;
+      const weeks = Math.ceil((firstOffset + dim) / 7);
+      const cell = (innerW - 6 * 9) / 7;
+      return titleH + 42 + 36 + weeks * (cell + 9) + 48;
+    }
+    if (parsed.type === 'timeline') {
+      return titleH + canvasTimelineHeights(parsed, innerW).reduce((a, b) => a + b, 0) + 26;
+    }
+    if (parsed.type === 'quadrant') {
+      const cellW = (innerW - 14) / 2;
+      return titleH + canvasQuadrantCellHeight(parsed, cellW) * 2 + 14 + 26;
+    }
     if (parsed.type === 'pie') {
       return titleH + Math.max(270, parsed.rows.length * 46 + 30);
     }
+    if (parsed.type === 'line') return titleH + 330;
     if (parsed.rows.length > 7) return titleH + parsed.rows.length * 52 + 20;
     return titleH + 330;
   }
@@ -3580,6 +4086,268 @@
         ctx.textAlign = 'left';
       };
       roots.forEach(drawNode);
+    } else if (parsed.type === 'line') {
+      const rows = parsed.rows;
+      const values = rows.map(r => Number(r[1]) || 0);
+      let maxV = Math.max(...values);
+      let minV = Math.min(...values);
+      if (maxV === minV) { maxV += 1; minV -= 1; }
+      const rangePad = (maxV - minV) * 0.12;
+      maxV += rangePad;
+      minV -= rangePad;
+      const plotLeft = innerX + 34;
+      const plotRight = innerX + innerW - 34;
+      const plotTop = top + 48;
+      const plotBottom = top + innerH - 58;
+      const xOf = i => (rows.length === 1 ? innerX + innerW / 2 : plotLeft + (i / (rows.length - 1)) * (plotRight - plotLeft));
+      const yOf = v => plotBottom - ((v - minV) / (maxV - minV)) * (plotBottom - plotTop);
+      const pts = rows.map((r, i) => [xOf(i), yOf(Number(r[1]) || 0)]);
+      ctx.strokeStyle = palette.muted;
+      ctx.globalAlpha = 0.45;
+      ctx.lineWidth = 1.6;
+      ctx.setLineDash([6, 7]);
+      [0.25, 0.55, 0.85].forEach(f => {
+        const gy = plotTop + (plotBottom - plotTop) * f;
+        ctx.beginPath();
+        ctx.moveTo(innerX, gy);
+        ctx.lineTo(innerX + innerW, gy);
+        ctx.stroke();
+      });
+      ctx.setLineDash([]);
+      ctx.globalAlpha = 1;
+      ctx.strokeStyle = palette.muted;
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.moveTo(innerX, plotBottom);
+      ctx.lineTo(innerX + innerW, plotBottom);
+      ctx.stroke();
+      const traceSmooth = () => {
+        ctx.beginPath();
+        ctx.moveTo(pts[0][0], pts[0][1]);
+        for (let i = 0; i < pts.length - 1; i++) {
+          const p0 = pts[Math.max(0, i - 1)];
+          const p1 = pts[i];
+          const p2 = pts[i + 1];
+          const p3 = pts[Math.min(pts.length - 1, i + 2)];
+          ctx.bezierCurveTo(
+            p1[0] + (p2[0] - p0[0]) / 6, p1[1] + (p2[1] - p0[1]) / 6,
+            p2[0] - (p3[0] - p1[0]) / 6, p2[1] - (p3[1] - p1[1]) / 6,
+            p2[0], p2[1]
+          );
+        }
+      };
+      if (pts.length > 1) {
+        const grad = ctx.createLinearGradient(0, plotTop, 0, plotBottom);
+        grad.addColorStop(0, 'rgba(245, 166, 35, 0.32)');
+        grad.addColorStop(1, 'rgba(245, 166, 35, 0.02)');
+        traceSmooth();
+        ctx.lineTo(pts[pts.length - 1][0], plotBottom);
+        ctx.lineTo(pts[0][0], plotBottom);
+        ctx.closePath();
+        ctx.fillStyle = grad;
+        ctx.fill();
+        traceSmooth();
+        ctx.strokeStyle = '#F5A623';
+        ctx.lineWidth = 4.5;
+        ctx.lineCap = 'round';
+        ctx.lineJoin = 'round';
+        ctx.stroke();
+      }
+      const labelStep = Math.max(1, Math.ceil(rows.length / 7));
+      rows.forEach((r, i) => {
+        const [cx, cy] = pts[i];
+        ctx.beginPath();
+        ctx.arc(cx, cy, rows.length > 24 ? 5 : 7.5, 0, Math.PI * 2);
+        ctx.fillStyle = palette.card;
+        ctx.fill();
+        ctx.strokeStyle = '#F5A623';
+        ctx.lineWidth = 3.6;
+        ctx.stroke();
+        const v = Number(r[1]) || 0;
+        if (rows.length <= 10 || i === 0 || i === rows.length - 1 || v === Math.max(...values) || v === Math.min(...values)) {
+          ctx.fillStyle = palette.title;
+          ctx.font = `bold 22px ${SHARE_FONT}`;
+          ctx.textAlign = 'center';
+          ctx.fillText(formatChartValue(v), cx, cy - 18 < plotTop - 14 ? cy + 34 : cy - 18);
+        }
+        if (i % labelStep === 0 || i === rows.length - 1) {
+          ctx.fillStyle = palette.body;
+          ctx.font = `21px ${SHARE_FONT}`;
+          ctx.textAlign = i === 0 && rows.length > 1 ? 'left' : i === rows.length - 1 && rows.length > 1 ? 'right' : 'center';
+          const lx = ctx.textAlign === 'left' ? Math.max(innerX, cx - 6) : ctx.textAlign === 'right' ? Math.min(innerX + innerW, cx + 6) : cx;
+          ctx.fillText(wrapSvgLabel(r[0], 5, 1)[0], lx, plotBottom + 36);
+        }
+        ctx.textAlign = 'left';
+      });
+    } else if (parsed.type === 'heatmap') {
+      const st = heatmapStats(parsed);
+      const now = new Date();
+      const isCurrentMonth = now.getFullYear() === parsed.year && now.getMonth() + 1 === parsed.month;
+      const today = isCurrentMonth ? now.getDate() : -1;
+      ctx.fillStyle = palette.body;
+      ctx.font = `600 23px ${SHARE_FONT}`;
+      ctx.textAlign = 'center';
+      ctx.fillText(
+        `${parsed.year}年${parsed.month}月 · 打卡 ${st.count} 天 · 最长连续 ${st.longest} 天`
+          + (isCurrentMonth && st.current > 0 ? ` · 当前连续 ${st.current} 天` : ''),
+        innerX + innerW / 2, top + 30, innerW
+      );
+      const gap = 9;
+      const cell = (innerW - gap * 6) / 7;
+      const gridTop = top + 42 + 36;
+      ctx.font = `20px ${SHARE_FONT}`;
+      ctx.fillStyle = palette.muted;
+      ['一', '二', '三', '四', '五', '六', '日'].forEach((w, i) => {
+        ctx.fillText(w, innerX + i * (cell + gap) + cell / 2, top + 42 + 22);
+      });
+      const dim = daysInMonth(parsed.year, parsed.month);
+      const firstOffset = (new Date(parsed.year, parsed.month - 1, 1).getDay() + 6) % 7;
+      const levelFill = [palette.card, 'rgba(245, 166, 35, 0.28)', 'rgba(245, 166, 35, 0.58)', '#F5A623'];
+      for (let d = 1; d <= dim; d++) {
+        const idx = firstOffset + d - 1;
+        const col = idx % 7;
+        const row = Math.floor(idx / 7);
+        const cx = innerX + col * (cell + gap);
+        const cy = gridTop + row * (cell + gap);
+        const level = parsed.days[d] || 0;
+        ctx.fillStyle = levelFill[level];
+        canvasRoundRect(ctx, cx, cy, cell, cell, 13);
+        ctx.fill();
+        ctx.strokeStyle = d === today ? '#F5A623' : palette.muted;
+        ctx.globalAlpha = d === today ? 1 : 0.35;
+        ctx.lineWidth = d === today ? 3.4 : 1.4;
+        canvasRoundRect(ctx, cx, cy, cell, cell, 13);
+        ctx.stroke();
+        ctx.globalAlpha = 1;
+        ctx.fillStyle = level >= 2 ? '#241600' : palette.body;
+        ctx.font = `${level === 3 ? 'bold ' : '600 '}21px ${SHARE_FONT}`;
+        ctx.fillText(String(d), cx + cell / 2, cy + cell / 2 + 7);
+      }
+      const weeks = Math.ceil((firstOffset + dim) / 7);
+      const legendY = gridTop + weeks * (cell + gap) + 26;
+      ctx.font = `20px ${SHARE_FONT}`;
+      ctx.fillStyle = palette.muted;
+      ctx.textAlign = 'right';
+      let lx = innerX + innerW;
+      ctx.fillText('多', lx, legendY + 6);
+      lx -= 34;
+      for (let level = 3; level >= 0; level--) {
+        ctx.fillStyle = levelFill[level];
+        canvasRoundRect(ctx, lx - 22, legendY - 11, 22, 22, 6);
+        ctx.fill();
+        ctx.strokeStyle = palette.muted;
+        ctx.globalAlpha = 0.35;
+        ctx.lineWidth = 1.4;
+        canvasRoundRect(ctx, lx - 22, legendY - 11, 22, 22, 6);
+        ctx.stroke();
+        ctx.globalAlpha = 1;
+        lx -= 30;
+      }
+      ctx.fillStyle = palette.muted;
+      ctx.fillText('少', lx, legendY + 6);
+      ctx.textAlign = 'left';
+    } else if (parsed.type === 'timeline') {
+      const heights = canvasTimelineHeights(parsed, innerW);
+      const railX = innerX + 176;
+      const textX = railX + 40;
+      const textW = Math.max(160, innerW - 216);
+      let cy = top + 10;
+      const grad = ctx.createLinearGradient(0, cy, 0, cy + heights.reduce((a, b) => a + b, 0));
+      grad.addColorStop(0, 'rgba(245, 166, 35, 0.15)');
+      grad.addColorStop(0.5, 'rgba(245, 166, 35, 0.75)');
+      grad.addColorStop(1, 'rgba(245, 166, 35, 0.15)');
+      ctx.strokeStyle = grad;
+      ctx.lineWidth = 4;
+      ctx.lineCap = 'round';
+      ctx.beginPath();
+      ctx.moveTo(railX, cy + 14);
+      ctx.lineTo(railX, cy + heights.reduce((a, b) => a + b, 0) - 24);
+      ctx.stroke();
+      parsed.events.forEach((ev, i) => {
+        ctx.fillStyle = palette.muted;
+        ctx.font = `600 21px ${SHARE_FONT}`;
+        ctx.textAlign = 'right';
+        wrapSvgLabel(ev[0], 7, 2).forEach((ln, li) => {
+          ctx.fillText(ln, railX - 26, cy + 28 + li * 27);
+        });
+        ctx.beginPath();
+        ctx.arc(railX, cy + 20, 10, 0, Math.PI * 2);
+        ctx.fillStyle = '#F5A623';
+        ctx.fill();
+        ctx.strokeStyle = palette.card;
+        ctx.lineWidth = 4;
+        ctx.stroke();
+        ctx.textAlign = 'left';
+        let ty = cy + 28;
+        ctx.fillStyle = palette.title;
+        ctx.font = `bold 25px ${SHARE_FONT}`;
+        wrapSvgLabel(ev[1], textW / 24, 6).forEach(ln => {
+          ctx.fillText(ln, textX, ty, textW);
+          ty += 34;
+        });
+        if (ev[2]) {
+          ctx.fillStyle = palette.muted;
+          ctx.font = `22px ${SHARE_FONT}`;
+          wrapSvgLabel(ev[2], textW / 22, 12).forEach(ln => {
+            ctx.fillText(ln, textX, ty, textW);
+            ty += 31;
+          });
+        }
+        cy += heights[i];
+      });
+    } else if (parsed.type === 'quadrant') {
+      const gap = 14;
+      const cellW = (innerW - gap) / 2;
+      const cellH = canvasQuadrantCellHeight(parsed, cellW);
+      const fills = ['rgba(239, 111, 108, 0.13)', 'rgba(245, 166, 35, 0.14)', 'rgba(78, 168, 222, 0.13)', 'rgba(123, 201, 80, 0.11)'];
+      QUADRANT_DISPLAY_ORDER.forEach((qi, pos) => {
+        const cx = innerX + (pos % 2) * (cellW + gap);
+        const cy = top + 8 + Math.floor(pos / 2) * (cellH + gap);
+        ctx.fillStyle = fills[qi];
+        canvasRoundRect(ctx, cx, cy, cellW, cellH, 22);
+        ctx.fill();
+        ctx.strokeStyle = QUADRANT_COLORS[qi];
+        ctx.globalAlpha = 0.45;
+        ctx.lineWidth = 2;
+        canvasRoundRect(ctx, cx, cy, cellW, cellH, 22);
+        ctx.stroke();
+        ctx.globalAlpha = 1;
+        ctx.fillStyle = QUADRANT_COLORS[qi];
+        ctx.font = `bold 23px ${SHARE_FONT}`;
+        ctx.fillText(QUADRANT_LABELS[qi], cx + 20, cy + 38);
+        const names = parsed.items.filter(it => it[1] === qi).map(it => it[0]);
+        if (!names.length) {
+          ctx.fillStyle = palette.muted;
+          ctx.font = `22px ${SHARE_FONT}`;
+          ctx.fillText('暂无事项', cx + 20, cy + 84);
+          return;
+        }
+        let px = cx + 18;
+        let py = cy + 58;
+        names.forEach(name => {
+          const units = [...String(name)].reduce((sum, ch) => sum + (/[\u1100-\u9fff\uf900-\ufaff\uff00-\uffef]/.test(ch) ? 1 : 0.55), 0);
+          const pillW = Math.min(cellW - 36, units * 22 + 34);
+          if (px > cx + 18 && px + pillW > cx + cellW - 18) {
+            px = cx + 18;
+            py += 44;
+          }
+          ctx.fillStyle = palette.card;
+          canvasRoundRect(ctx, px, py, pillW, 36, 18);
+          ctx.fill();
+          ctx.strokeStyle = palette.muted;
+          ctx.globalAlpha = 0.4;
+          ctx.lineWidth = 1.4;
+          canvasRoundRect(ctx, px, py, pillW, 36, 18);
+          ctx.stroke();
+          ctx.globalAlpha = 1;
+          ctx.fillStyle = palette.title;
+          ctx.font = `600 21px ${SHARE_FONT}`;
+          ctx.textAlign = 'center';
+          ctx.fillText(wrapSvgLabel(name, Math.max(2, (pillW - 24) / 22), 1)[0], px + pillW / 2, py + 25);
+          ctx.textAlign = 'left';
+          px += pillW + 10;
+        });
+      });
     } else if (parsed.type === 'pie') {
       const positive = parsed.rows
         .map((r, i) => ({ name: r[0], value: Number(r[1]) || 0, color: chartColor(i) }))
@@ -5833,6 +6601,28 @@
       if (Date.now() - (ui.previewLongPressAt || 0) < 700) return;
       const toggle = e.target.closest('[data-tree-toggle]');
       const chartBlock = e.target.closest('[data-chart-block="1"]');
+      const heatCell = e.target.closest('[data-heat-day]');
+      if (heatCell && chartBlock) {
+        // 阅读视图点热力图日期格子：循环切换强度并原地保存（点「✎ 编辑」仍打开填表界面）
+        const start = Number(chartBlock.getAttribute('data-raw-start'));
+        const end = Number(chartBlock.getAttribute('data-raw-end'));
+        const lines = $('editorBody').value.split(/\r?\n/);
+        const fence = (lines[start] || '').trim().match(/^```\s*([A-Za-z]+)?/);
+        const parsed = parseChartBlock(fence ? fence[1] : '', lines.slice(start + 1, end));
+        if (parsed && parsed.type === 'heatmap') {
+          const day = Number(heatCell.getAttribute('data-heat-day'));
+          const nextLevel = ((parsed.days[day] || 0) + 1) % 4;
+          if (nextLevel === 0) delete parsed.days[day];
+          else parsed.days[day] = nextLevel;
+          const blockText = serializeChartBlock({
+            type: 'heatmap', title: parsed.title,
+            heatYearMonth: `${parsed.year}-${String(parsed.month).padStart(2, '0')}`,
+            heatDays: parsed.days
+          });
+          replaceChartBlockLines(start, end, blockText);
+        }
+        return;
+      }
       if (toggle && chartBlock) {
         const key = `L${chartBlock.getAttribute('data-raw-start')}:${toggle.getAttribute('data-tree-toggle')}`;
         ui.chartCollapsed[key] = !ui.chartCollapsed[key];

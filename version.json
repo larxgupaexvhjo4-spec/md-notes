@@ -1,19 +1,19 @@
 {
-  "version": "1.10.0",
-  "versionCode": 11,
+  "version": "1.11.0",
+  "versionCode": 12,
   "publishedAt": "2026-12-26T00:00:00.000Z",
   "forceUpdate": false,
   "notes": [
-    "新增图表：编辑页工具栏「图表」填表创建柱状图、饼图与从上到下无限分叉的树状图（节点可折叠/展开），不用手打语法；阅读视图点按图表即可随时修改或删除，柱状图与饼图可一键互换",
-    "图表一屏完整显示：按手机屏幕宽度自动缩放排版，不用左右滑动；数据多时柱状图自动改横向条形，树节点文字自动换行；分享为图片时图表同步绘制",
-    "分割线优化：实线/虚线/波浪线/双线改为全宽渐隐线 + 中心暖黄菱形饰点，上下留白更充足，阅读视图与分享图片同步新样式，旧笔记写法不变"
+    "新增图表第二批：折线图（平滑曲线+面积填充+数值标签）、打卡热力图（按月日历点按循环强度、今日描边、打卡与连续天数汇总）、时间轴（日期/标题/备注，可上下移排序）、四象限图（重要/紧急 2×2 彩色分区+事项胶囊）",
+    "与第一批共用填表创建与点按修改：类型选择共 7 种，柱状图/饼图/折线图一键互换保留数据；热力图在阅读视图点日期格子即可直接打卡并原地保存",
+    "四种新图均按屏幕宽度一屏完整显示、不用左右滑，分享为图片时同步绘制；兼容 v1.10.0 已创建的图表"
   ],
-  "apkUrl": "https://github.com/larxgupaexvhjo4-spec/md-notes/releases/download/v1.10.0/MdNotes-v1.10.0.apk",
+  "apkUrl": "https://github.com/larxgupaexvhjo4-spec/md-notes/releases/download/v1.11.0/MdNotes-v1.11.0.apk",
   "apkUrls": [
-    "https://hk.gh-proxy.org/https://github.com/larxgupaexvhjo4-spec/md-notes/releases/download/v1.10.0/MdNotes-v1.10.0.apk",
-    "https://gh-proxy.org/https://github.com/larxgupaexvhjo4-spec/md-notes/releases/download/v1.10.0/MdNotes-v1.10.0.apk",
-    "https://gh-proxy.com/https://github.com/larxgupaexvhjo4-spec/md-notes/releases/download/v1.10.0/MdNotes-v1.10.0.apk",
-    "https://ghproxy.net/https://github.com/larxgupaexvhjo4-spec/md-notes/releases/download/v1.10.0/MdNotes-v1.10.0.apk",
-    "https://github.com/larxgupaexvhjo4-spec/md-notes/releases/download/v1.10.0/MdNotes-v1.10.0.apk"
+    "https://hk.gh-proxy.org/https://github.com/larxgupaexvhjo4-spec/md-notes/releases/download/v1.11.0/MdNotes-v1.11.0.apk",
+    "https://gh-proxy.org/https://github.com/larxgupaexvhjo4-spec/md-notes/releases/download/v1.11.0/MdNotes-v1.11.0.apk",
+    "https://gh-proxy.com/https://github.com/larxgupaexvhjo4-spec/md-notes/releases/download/v1.11.0/MdNotes-v1.11.0.apk",
+    "https://ghproxy.net/https://github.com/larxgupaexvhjo4-spec/md-notes/releases/download/v1.11.0/MdNotes-v1.11.0.apk",
+    "https://github.com/larxgupaexvhjo4-spec/md-notes/releases/download/v1.11.0/MdNotes-v1.11.0.apk"
   ]
 }
