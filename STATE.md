@@ -1,13 +1,13 @@
 ## 已跑通功能
-- 已发布 **`v1.9.0`（`versionCode: 10`）**：已通过 `npx cap sync android`、`check_release.js --release`（8/8）、Node 单测与 360×780 浏览器 E2E（0 控制台报错），已推送触发 GitHub Actions 打包。
-- 「分组」页仿 OPPO 改版（图 1/图 2）：三卡片结构（「全部便签」/「我的分组」首行内置「默认」+ 实心彩色笔记本 /「私密便签」+「最近删除」）；管理态支持左侧 `≡` 长按自由拖动排序/嵌套、多选暖黄勾选框、底部 4 键悬浮药丸栏（编辑/置顶/设为私密/多选一键删除文件夹，笔记安全移入最近删除 30 天）。
-- 防丢失与自动重扫：`LocalMdFilePlugin.loadAllFromDisk` 获权限时无损合并旧私有目录（写入 `.migrated_to_public` 不删备份）；前端记录 `HAD_PUBLIC_ROOT` 防无权限时示例覆盖、启动/更新/切回前台自动重扫根目录，设置页新增「重扫」。
-- 唯一底板视图：锁定「全部」为最后一步底板（左侧「全部」胶囊常驻、面包屑起点改为「全部」），修复后退/侧滑或再点胶囊落入无标题根目录的问题。
+- 本地完成 **`v1.10.0`（`versionCode: 11`）**（未推送、未发版）：图表三件套填表创建（编辑页工具栏「图表」→ 柱状图/饼图/树状图，实时预览，底层自动生成 ```chart / ```tree 文本块）+ 阅读视图点按图表随时修改/删除（柱状↔饼图一键互换，位置与周围文字不变）。
+- 树状图从上到下无限分叉（分支上色、根节点暖黄渐变胶囊、曲线连线、节点角标折叠/展开 +N）；三种图均按屏幕宽度自动缩放一屏完整显示（SVG 逻辑宽 340，360px 无横向滚动；数据 >7 项柱状图改横向条形，树节点文字换行）；数据无效降级为代码块，标签全部转义防注入。
+- 分割线优化：实线/虚线/波浪线/双线改为全宽渐隐线 + 中心暖黄菱形饰点，上下留白加大；阅读视图与分享图片 Canvas 同步，语法兼容旧笔记；分享图片同步绘制三种图表。
+- 校验：`node --check` 三个 JS 全过；Node 抽取真实函数测试全过（示例笔记 4 图块渲染、宽/深树适配、折叠、XSS 转义、无效降级、插入/替换/删除保位、Canvas 解析、四种分割线）；`npm ci` + `npx cap sync android` 成功。仓库内无 `check_release.js` 与 Node 单测（在用户本机），本机无无头浏览器，未做浏览器 E2E。
 ## 刚改文件路径
-- `android/app/src/main/java/com/youhu/mdnotes/LocalMdFilePlugin.java`
-- `www/{index.html,css/style.css,js/{data,fs-bridge,app}.js}`、`android/app/src/main/assets/public/`
-- `package.json`、`package-lock.json`、`android/app/build.gradle`、`version.json`、`README.md`、`SPEC.md`、`AGENTS.md`、`STATE.md`
+- `www/js/app.js`（图表解析/渲染/填表编辑器、阅读视图点图编辑与折叠、Canvas 图表与分割线绘制）、`www/css/style.css`（图表/表单/新分割线样式）、`www/index.html`（工具栏「图表」按钮 + 版本常量）
+- `package.json`、`package-lock.json`、`android/app/build.gradle`、`version.json`、`README.md`、`SPEC.md`、`AGENTS.md`、`STATE.md`（6 处版本号已同步 v1.10.0 / 11）
 ## 遗留问题
-- 暂无阻断问题；待真机升级后确认旧私有目录自动合并、分组管理态拖拽手感与 `v1.8.0` 常驻目录实机读写。
+- 待真机确认：填表创建/点图修改手感、树折叠角标点按、360px 一屏显示、分享图片中图表与新分割线效果；此前 v1.6.0–v1.9.0 待确认项继续保留。
+- 云盘档案回写（APP速查卡 + 变更记录）尚未做，待推送发版时一并同步。
 ## 下一步建议
-- 等待 GitHub Actions 构建绿勾后，打开手机 APP「设置 → 检查版本更新」或通过 4 条国内免翻墙通道覆盖升级 `v1.9.0`。
+- 审查本地改动后推送 main 触发 GitHub Actions 打包，再用手机「设置 → 检查版本更新」或国内镜像直链覆盖升级 v1.10.0 真机验收。

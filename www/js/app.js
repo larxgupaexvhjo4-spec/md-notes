@@ -43,6 +43,8 @@
     findMatches: [],
     findIndex: -1,
     listMode: null, // null | 'bullet' | 'number'
+    chartCollapsed: {}, // 树状图折叠状态（按块起始行+节点路径）
+    previewLongPressAt: 0,
     listEnterLock: false
   };
 
@@ -1998,6 +2000,637 @@
     return out.join('\n').replace(/\n{3,}/g, '\n\n').trim();
   }
 
+  // ===== v1.10.0 图表（柱状图 / 饼图 / 树状图）：填表创建、点按修改、一屏完整显示 =====
+  // 存储格式（由填表界面自动生成，用户无需手打）：
+  //   ```chart          ```tree
+  //   类型: 柱状图       A
+  //   标题: 12月支出       B
+  //   居住: 1500           E
+  //   餐饮: 1200         C
+  //   ```                 F
+  //                     ```
+  const CHART_COLORS = ['#F5A623', '#2EC4B6', '#9B7EDE', '#4EA8DE', '#EF6F6C', '#7BC950', '#F284C5', '#5AD2F4'];
+  const CHART_VIEW_W = 340; // SVG 逻辑宽度，实际按容器宽度等比缩放，永不横向滚动
+
+  function chartColor(i) {
+    const n = CHART_COLORS.length;
+    return CHART_COLORS[((i % n) + n) % n];
+  }
+
+  function formatChartValue(v) {
+    const n = Number(v) || 0;
+    return String(Math.round(n * 100) / 100);
+  }
+
+  // 解析 chart / tree 代码块；数据无效返回 null，调用方降级为普通代码块
+  function parseChartBlock(lang, codeLines) {
+    const kind = String(lang || '').trim().toLowerCase();
+    const lines = (codeLines || []).map(l => String(l == null ? '' : l));
+    if (kind === 'chart') {
+      let type = 'bar';
+      let title = '';
+      const rows = [];
+      for (const raw of lines) {
+        const line = raw.trim();
+        if (!line) continue;
+        const m = line.match(/^([^:：=]+)[:：=]\s*(.*)$/);
+        if (!m) continue;
+        const key = m[1].trim();
+        const val = m[2].trim();
+        if (key === '类型' || key.toLowerCase() === 'type') {
+          if (/饼|pie/i.test(val)) type = 'pie';
+          else if (/柱|bar/i.test(val)) type = 'bar';
+          continue;
+        }
+        if (key === '标题' || key.toLowerCase() === 'title') {
+          title = val;
+          continue;
+        }
+        const num = parseFloat(val.replace(/,/g, '').replace(/%$/, ''));
+        if (key && Number.isFinite(num)) rows.push([key, num]);
+      }
+      if (!rows.length) return null;
+      if (type === 'pie' && !rows.some(r => r[1] > 0)) return null;
+      return { kind: 'chart', type, title, rows };
+    }
+    if (kind === 'tree') {
+      let title = '';
+      const nodes = [];
+      for (const raw of lines) {
+        if (!raw.trim()) continue;
+        const titleMatch = raw.trim().match(/^(?:标题|title)[:：]\s*(.+)$/i);
+        if (titleMatch && !nodes.length) {
+          title = titleMatch[1].trim();
+          continue;
+        }
+        const indentMatch = raw.match(/^[\t ]*/)[0];
+        const indentWidth = indentMatch.replace(/\t/g, '  ').length;
+        let level = Math.floor(indentWidth / 2);
+        const text = raw.trim().replace(/^[-*+•]\s+/, '').trim();
+        if (!text) continue;
+        if (!nodes.length) level = 0;
+        else level = Math.max(0, Math.min(level, nodes[nodes.length - 1][1] + 1));
+        nodes.push([text, level]);
+      }
+      if (!nodes.length) return null;
+      return { kind: 'tree', type: 'tree', title, nodes };
+    }
+    return null;
+  }
+
+  function serializeChartBlock(draft) {
+    if (draft.type === 'tree') {
+      const body = [];
+      if (draft.title && draft.title.trim()) body.push(`标题: ${draft.title.trim()}`);
+      draft.treeRows.forEach(n => {
+        body.push(`${'  '.repeat(Math.max(0, n[1]))}${String(n[0]).trim()}`);
+      });
+      return ['```tree', ...body, '```'].join('\n');
+    }
+    const body = [`类型: ${draft.type === 'pie' ? '饼图' : '柱状图'}`];
+    if (draft.title && draft.title.trim()) body.push(`标题: ${draft.title.trim()}`);
+    draft.rows.forEach(r => {
+      body.push(`${String(r[0]).trim()}: ${formatChartValue(r[1])}`);
+    });
+    return ['```chart', ...body, '```'].join('\n');
+  }
+
+  function chartPlainText(parsed) {
+    if (!parsed) return '';
+    const head = parsed.title ? `${parsed.title}\n` : '';
+    if (parsed.kind === 'tree') {
+      return head + parsed.nodes.map(n => `${'  '.repeat(n[1])}${n[0]}`).join('\n');
+    }
+    const total = parsed.rows.reduce((s, r) => s + (Number(r[1]) || 0), 0);
+    const lines = parsed.rows.map(r => {
+      const pct = total > 0 ? `（${Math.round((r[1] / total) * 1000) / 10}%）` : '';
+      return `${r[0]}: ${formatChartValue(r[1])}${parsed.type === 'pie' ? pct : ''}`;
+    });
+    return head + lines.join('\n');
+  }
+
+  // 按显示宽度估算换行（汉字≈1 单位，ASCII≈0.55 单位），最多 maxLines 行，超出省略号
+  function wrapSvgLabel(text, maxUnits, maxLines) {
+    const s = String(text == null ? '' : text);
+    const unitOf = ch => (/[\u1100-\u9fff\uf900-\ufaff\uff00-\uffef]/.test(ch) ? 1 : 0.55);
+    const lines = [];
+    let cur = '';
+    let curW = 0;
+    for (const ch of s) {
+      const w = unitOf(ch);
+      if (cur && curW + w > maxUnits) {
+        lines.push(cur);
+        cur = ch;
+        curW = w;
+        if (lines.length >= maxLines) break;
+      } else {
+        cur += ch;
+        curW += w;
+      }
+    }
+    if (lines.length < maxLines && cur) lines.push(cur);
+    if (!lines.length) lines.push('');
+    const joined = lines.join('');
+    if (joined.length < s.length) {
+      lines[lines.length - 1] = lines[lines.length - 1].replace(/.$/, '…');
+    }
+    return lines;
+  }
+
+  function svgTextLines(x, yCenter, lines, fontSize, fill, weight, extraAttrs) {
+    const lineH = fontSize + 3;
+    const startY = yCenter - ((lines.length - 1) * lineH) / 2 + fontSize * 0.36;
+    const tspans = lines
+      .map((ln, i) => `<tspan x="${x}" dy="${i === 0 ? 0 : lineH}">${escapeHtml(ln)}</tspan>`)
+      .join('');
+    return `<text x="${x}" y="${startY.toFixed(1)}" text-anchor="middle" font-size="${fontSize}" font-weight="${weight || 600}" fill="${fill}" ${extraAttrs || ''}>${tspans}</text>`;
+  }
+
+  function renderBarChartSvg(rows) {
+    const W = CHART_VIEW_W;
+    if (rows.length > 7) {
+      // 数据多时改横向条形，名称在左、数值在右，宽度永远适配屏幕
+      const rowH = 30;
+      const H = rows.length * rowH + 12;
+      const labelW = 78;
+      const valueW = 52;
+      const barMaxW = W - labelW - valueW - 16;
+      const max = Math.max(...rows.map(r => Math.abs(Number(r[1]) || 0)), 1);
+      const parts = rows.map((r, i) => {
+        const y = 6 + i * rowH;
+        const w = Math.max(3, (Math.abs(Number(r[1]) || 0) / max) * barMaxW);
+        const label = wrapSvgLabel(r[0], 5.5, 1)[0];
+        return `<text x="${labelW - 6}" y="${y + 16}" text-anchor="end" font-size="12" class="md-chart-label">${escapeHtml(label)}</text>`
+          + `<rect x="${labelW}" y="${y + 3}" width="${w.toFixed(1)}" height="17" rx="8.5" fill="${chartColor(i)}"/>`
+          + `<text x="${labelW + w + 6}" y="${y + 16}" font-size="12" font-weight="700" class="md-chart-value">${escapeHtml(formatChartValue(r[1]))}</text>`;
+      });
+      return `<svg class="md-chart-svg" viewBox="0 0 ${W} ${H}" role="img" aria-label="柱状图">${parts.join('')}</svg>`;
+    }
+    const H = 212;
+    const plotTop = 30;
+    const plotBottom = 166;
+    const values = rows.map(r => Number(r[1]) || 0);
+    const maxV = Math.max(...values, 0);
+    const minV = Math.min(...values, 0);
+    const range = (maxV - minV) || 1;
+    const yOf = v => plotBottom - ((v - minV) / range) * (plotBottom - plotTop);
+    const baseY = yOf(0);
+    const slot = (W - 16) / rows.length;
+    const barW = Math.min(46, slot - 12);
+    const parts = [`<line x1="6" y1="${baseY.toFixed(1)}" x2="${W - 6}" y2="${baseY.toFixed(1)}" class="md-chart-axis"/>`];
+    rows.forEach((r, i) => {
+      const v = Number(r[1]) || 0;
+      const cx = 8 + slot * i + slot / 2;
+      const x = cx - barW / 2;
+      const y = Math.min(yOf(v), baseY);
+      const h = Math.max(3, Math.abs(yOf(v) - baseY));
+      const valueY = v >= 0 ? y - 6 : y + h + 15;
+      const labelLines = wrapSvgLabel(r[0], Math.max(2.2, slot / 12.5), 2);
+      parts.push(`<rect x="${x.toFixed(1)}" y="${y.toFixed(1)}" width="${barW.toFixed(1)}" height="${h.toFixed(1)}" rx="${Math.min(8, barW / 2)}" fill="${chartColor(i)}"/>`);
+      parts.push(`<text x="${cx.toFixed(1)}" y="${valueY.toFixed(1)}" text-anchor="middle" font-size="12" font-weight="700" class="md-chart-value">${escapeHtml(formatChartValue(v))}</text>`);
+      parts.push(svgTextLines(cx, plotBottom + 22, labelLines, 12, 'currentColor', 500, 'class="md-chart-label"'));
+    });
+    return `<svg class="md-chart-svg" viewBox="0 0 ${W} ${H}" role="img" aria-label="柱状图">${parts.join('')}</svg>`;
+  }
+
+  function donutSlicePath(cx, cy, rOut, rIn, a0, a1) {
+    const p = (r, a) => `${(cx + r * Math.cos(a)).toFixed(2)} ${(cy + r * Math.sin(a)).toFixed(2)}`;
+    const large = a1 - a0 > Math.PI ? 1 : 0;
+    return `M${p(rOut, a0)} A${rOut} ${rOut} 0 ${large} 1 ${p(rOut, a1)} L${p(rIn, a1)} A${rIn} ${rIn} 0 ${large} 0 ${p(rIn, a0)} Z`;
+  }
+
+  function renderPieChartHtml(rows) {
+    const positive = rows.map((r, i) => ({ name: r[0], value: Number(r[1]) || 0, color: chartColor(i) })).filter(r => r.value > 0);
+    const total = positive.reduce((s, r) => s + r.value, 0) || 1;
+    const cx = 80;
+    const cy = 80;
+    const rOut = 72;
+    const rIn = 42;
+    let slices = '';
+    if (positive.length === 1) {
+      slices = `<circle cx="${cx}" cy="${cy}" r="${(rOut + rIn) / 2}" fill="none" stroke="${positive[0].color}" stroke-width="${rOut - rIn}"/>`;
+    } else {
+      let angle = -Math.PI / 2;
+      slices = positive.map(r => {
+        const sweep = (r.value / total) * Math.PI * 2;
+        const gap = Math.min(0.02, sweep / 4);
+        const d = donutSlicePath(cx, cy, rOut, rIn, angle + gap / 2, angle + sweep - gap / 2);
+        angle += sweep;
+        return `<path d="${d}" fill="${r.color}"/>`;
+      }).join('');
+    }
+    const legend = positive.map(r => {
+      const pct = Math.round((r.value / total) * 1000) / 10;
+      return `<div class="md-pie-legend-row"><span class="md-pie-dot" style="background:${r.color}"></span>`
+        + `<span class="md-pie-name">${escapeHtml(r.name)}</span>`
+        + `<span class="md-pie-val">${escapeHtml(formatChartValue(r.value))}</span>`
+        + `<span class="md-pie-pct">${pct}%</span></div>`;
+    }).join('');
+    return `<div class="md-pie-wrap"><svg class="md-pie-svg" viewBox="0 0 160 160" role="img" aria-label="饼图">${slices}</svg>`
+      + `<div class="md-pie-legend">${legend}</div></div>`;
+  }
+
+  function buildTreeNodes(nodeRows) {
+    const roots = [];
+    const stack = [];
+    (nodeRows || []).forEach(([text, level]) => {
+      const node = { text: String(text == null ? '' : text), level, children: [], color: '#F5A623', path: '', descCount: 0 };
+      while (stack.length && stack[stack.length - 1].level >= level) stack.pop();
+      if (stack.length) stack[stack.length - 1].children.push(node);
+      else roots.push(node);
+      stack.push(node);
+    });
+    // 分支上色：根节点暖黄，其每个子分支一种颜色，后代继承
+    const paint = (node, color, path) => {
+      node.color = color;
+      node.path = path;
+      node.children.forEach((child, i) => {
+        const childColor = node.level === 0 && roots.length === 1 ? chartColor(i + 1) : color;
+        paint(child, childColor, path ? `${path}.${i}` : String(i));
+      });
+      node.descCount = node.children.reduce((s, c) => s + 1 + c.descCount, 0);
+    };
+    roots.forEach((root, i) => paint(root, roots.length === 1 ? '#F5A623' : chartColor(i), roots.length === 1 ? '' : String(i)));
+    return roots;
+  }
+
+  function renderTreeSvg(nodeRows, opts) {
+    const options = opts || {};
+    const collapsed = options.collapsed || {};
+    const blockKey = options.blockKey || 'form';
+    const roots = buildTreeNodes(nodeRows);
+    if (!roots.length) return '';
+    const isCollapsed = node => !!collapsed[`${blockKey}:${node.path}`];
+    const visibleChildren = node => (isCollapsed(node) ? [] : node.children);
+
+    let leafCount = 0;
+    const assignLeaf = node => {
+      const kids = visibleChildren(node);
+      if (!kids.length) {
+        node.leafX = leafCount;
+        leafCount++;
+      } else {
+        kids.forEach(assignLeaf);
+        node.leafX = (kids[0].leafX + kids[kids.length - 1].leafX) / 2;
+      }
+    };
+    roots.forEach(assignLeaf);
+    leafCount = Math.max(1, leafCount);
+
+    const W = CHART_VIEW_W;
+    const slotW = W / leafCount;
+    const fontSize = slotW >= 68 ? 13 : slotW >= 50 ? 12 : slotW >= 38 ? 11 : 10;
+    const maxNodeW = leafCount <= 2 ? 216 : Math.max(32, Math.min(124, slotW - 5));
+
+    const measure = node => {
+      const units = [...node.text].reduce((s, ch) => s + (/[\u1100-\u9fff\uf900-\ufaff\uff00-\uffef]/.test(ch) ? 1 : 0.55), 0);
+      node.w = Math.max(38, Math.min(maxNodeW, units * fontSize + 24));
+      node.lines = wrapSvgLabel(node.text, Math.max(2, (node.w - 14) / fontSize), 3);
+      node.h = Math.max(34, node.lines.length * (fontSize + 3) + 15);
+      node.cx = (node.leafX + 0.5) * slotW;
+      visibleChildren(node).forEach(measure);
+    };
+    roots.forEach(measure);
+
+    const levelH = {};
+    const collectLevel = node => {
+      levelH[node.level] = Math.max(levelH[node.level] || 0, node.h);
+      visibleChildren(node).forEach(collectLevel);
+    };
+    roots.forEach(collectLevel);
+    const levels = Object.keys(levelH).map(Number).sort((a, b) => a - b);
+    const levelTop = {};
+    let cursorY = 10;
+    levels.forEach(lv => {
+      levelTop[lv] = cursorY;
+      cursorY += levelH[lv] + 38;
+    });
+    const H = cursorY - 38 + 12;
+
+    const gradId = `mdTreeRoot-${String(blockKey).replace(/[^a-zA-Z0-9_-]/g, '')}`;
+    const paths = [];
+    const shapes = [];
+    const draw = node => {
+      const cy = levelTop[node.level] + levelH[node.level] / 2;
+      node.cy = cy;
+      visibleChildren(node).forEach(child => {
+        const childCy = levelTop[child.level] + levelH[child.level] / 2;
+        const y0 = cy + node.h / 2;
+        const y1 = childCy - child.h / 2;
+        paths.push(`<path d="M${node.cx.toFixed(1)} ${y0.toFixed(1)} C${node.cx.toFixed(1)} ${(y0 + 22).toFixed(1)}, ${child.cx.toFixed(1)} ${(y1 - 22).toFixed(1)}, ${child.cx.toFixed(1)} ${y1.toFixed(1)}" fill="none" stroke="${child.color}" stroke-width="2.2" stroke-linecap="round" opacity="0.8"/>`);
+        draw(child);
+      });
+      const x = Math.max(2, Math.min(W - node.w - 2, node.cx - node.w / 2));
+      const y = cy - node.h / 2;
+      const isRoot = node.level === 0 && roots.length === 1;
+      const fill = isRoot ? `url(#${gradId})` : node.color;
+      const fillOpacity = isRoot ? 1 : 0.16;
+      shapes.push(`<rect x="${x.toFixed(1)}" y="${y.toFixed(1)}" width="${node.w.toFixed(1)}" height="${node.h}" rx="${Math.min(19, node.h / 2)}" fill="${fill}" fill-opacity="${fillOpacity}" stroke="${node.color}" stroke-width="1.6"/>`);
+      shapes.push(svgTextLines(x + node.w / 2, cy, node.lines, fontSize, isRoot ? '#241600' : 'currentColor', isRoot ? 800 : 650, isRoot ? '' : 'class="md-chart-label"'));
+      if (node.children.length && options.interactive) {
+        const bx = Math.min(W - 10, x + node.w - 1);
+        const by = y + 1;
+        const label = isCollapsed(node) ? `+${node.descCount}` : '−';
+        shapes.push(`<g class="md-tree-toggle" data-tree-toggle="${escapeHtml(node.path)}"><circle cx="${bx.toFixed(1)}" cy="${by.toFixed(1)}" r="10" fill="${node.color}"/><text x="${bx.toFixed(1)}" y="${(by + 3.5).toFixed(1)}" text-anchor="middle" font-size="9.5" font-weight="800" fill="#1A1200">${label}</text></g>`);
+      }
+    };
+    roots.forEach(draw);
+
+    return `<svg class="md-chart-svg md-tree-svg" viewBox="0 0 ${W} ${H}" role="img" aria-label="树状图">`
+      + `<defs><linearGradient id="${gradId}" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#FFC65C"/><stop offset="1" stop-color="#F08A00"/></linearGradient></defs>`
+      + paths.join('') + shapes.join('') + '</svg>';
+  }
+
+  function renderChartInnerHtml(parsed, opts) {
+    const options = opts || {};
+    const titleHtml = parsed.title
+      ? `<div class="md-chart-title">${escapeHtml(parsed.title)}</div>`
+      : '';
+    let body = '';
+    if (parsed.kind === 'tree') body = renderTreeSvg(parsed.nodes, options);
+    else if (parsed.type === 'pie') body = renderPieChartHtml(parsed.rows);
+    else body = renderBarChartSvg(parsed.rows);
+    return titleHtml + body;
+  }
+
+  function renderChartBlockHtml(parsed, start, end) {
+    const collapsed = ui.chartCollapsed || {};
+    return `<div class="md-chart-block md-copy-block" data-chart-block="1" data-raw-start="${start}" data-raw-end="${end}" role="button" aria-label="点击编辑图表">`
+      + `<span class="md-chart-edit-chip">✎ 编辑</span>`
+      + renderChartInnerHtml(parsed, { interactive: true, collapsed, blockKey: `L${start}` })
+      + '</div>';
+  }
+
+  function insertChartAtCursor(blockText) {
+    const ta = $('editorBody');
+    const text = ta.value;
+    const start = ta.selectionStart;
+    const end = ta.selectionEnd;
+    const before = text.slice(0, start);
+    const after = text.slice(end);
+    const lead = !before || before.endsWith('\n\n') ? '' : before.endsWith('\n') ? '\n' : '\n\n';
+    const tail = !after || after.startsWith('\n\n') ? (after ? '' : '\n') : after.startsWith('\n') ? '\n' : '\n\n';
+    const inserted = `${lead}${blockText}${tail}`;
+    applyEditorBodyEdit(before + inserted + after, before.length + lead.length + blockText.length);
+  }
+
+  function replaceChartBlockLines(start, end, blockText) {
+    const ta = $('editorBody');
+    const lines = ta.value.split(/\r?\n/);
+    if (start < 0 || end < start || start >= lines.length) return false;
+    const replacement = blockText == null ? [] : blockText.split('\n');
+    lines.splice(start, end - start + 1, ...replacement);
+    if (blockText == null) {
+      // 删除后避免留下连续空行
+      if (start > 0 && start < lines.length && !lines[start - 1].trim() && !lines[start].trim()) {
+        lines.splice(start, 1);
+      }
+    }
+    const next = lines.join('\n');
+    const cursorLine = Math.min(start + replacement.length, lines.length - 1);
+    let cursor = 0;
+    for (let i = 0; i < cursorLine; i++) cursor += lines[i].length + 1;
+    applyEditorBodyEdit(next, cursor);
+    if (ui.editorPreviewMode) {
+      const wrap = document.querySelector('.editor-body-wrap');
+      const prevScroll = wrap ? wrap.scrollTop : 0;
+      renderEditorPreviewContent();
+      if (wrap) wrap.scrollTop = prevScroll;
+    }
+    return true;
+  }
+
+  // 填表式图表编辑器：创建与修改共用同一界面，实时预览
+  function openChartEditor(opts) {
+    const options = opts || {};
+    const isEdit = options.mode === 'edit';
+    const draft = {
+      type: 'bar',
+      title: '',
+      rows: [['分类一', 100], ['分类二', 60], ['分类三', 30]],
+      treeRows: [['主题', 0], ['分支一', 1], ['分支二', 1]]
+    };
+    let rowsTouched = false;
+    let treeTouched = false;
+    if (isEdit && options.parsed) {
+      draft.type = options.parsed.type;
+      draft.title = options.parsed.title || '';
+      if (options.parsed.kind === 'tree') {
+        draft.treeRows = options.parsed.nodes.map(n => [n[0], n[1]]);
+        treeTouched = true;
+      } else {
+        draft.rows = options.parsed.rows.map(r => [r[0], r[1]]);
+        rowsTouched = true;
+      }
+    }
+    let deleteArmed = false;
+
+    const draftParsed = () => {
+      if (draft.type === 'tree') {
+        const nodes = draft.treeRows.filter(n => String(n[0]).trim()).map(n => [String(n[0]).trim(), n[1]]);
+        if (!nodes.length) return null;
+        nodes[0][1] = 0;
+        for (let i = 1; i < nodes.length; i++) {
+          nodes[i][1] = Math.max(1, Math.min(nodes[i][1], nodes[i - 1][1] + 1));
+        }
+        return { kind: 'tree', type: 'tree', title: draft.title.trim(), nodes };
+      }
+      const rows = draft.rows
+        .filter(r => String(r[0]).trim() && Number.isFinite(Number(r[1])))
+        .map(r => [String(r[0]).trim(), Number(r[1])]);
+      if (!rows.length) return null;
+      if (draft.type === 'pie' && !rows.some(r => r[1] > 0)) return null;
+      return { kind: 'chart', type: draft.type, title: draft.title.trim(), rows };
+    };
+
+    const renderForm = () => {
+      const typeBtn = (type, label) =>
+        `<button type="button" class="chart-type-btn ${draft.type === type ? 'active' : ''}" data-chart-type="${type}">${label}</button>`;
+      let rowsHtml = '';
+      if (draft.type === 'tree') {
+        rowsHtml = draft.treeRows.map((n, i) => `
+          <div class="chart-form-row" style="margin-left:${Math.min(n[1], 6) * 18}px">
+            <span class="chart-form-dot" style="background:${n[1] === 0 ? '#F5A623' : chartColor(Math.max(1, n[1]))}"></span>
+            <input class="chart-form-input" data-tree-name="${i}" value="${escapeHtml(n[0])}" placeholder="节点名称" autocomplete="off">
+            <button type="button" class="chart-form-mini" data-tree-out="${i}" aria-label="提升一级">‹</button>
+            <button type="button" class="chart-form-mini" data-tree-in="${i}" aria-label="降为子级">›</button>
+            <button type="button" class="chart-form-mini" data-tree-child="${i}" aria-label="添加子节点">＋</button>
+            <button type="button" class="chart-form-mini" data-tree-del="${i}" aria-label="删除节点">×</button>
+          </div>`).join('')
+          + '<p class="chart-form-tip">‹ › 调整层级，＋ 给这个节点添加子节点，可以一直分叉下去。</p>';
+      } else {
+        rowsHtml = draft.rows.map((r, i) => `
+          <div class="chart-form-row">
+            <span class="chart-form-dot" style="background:${chartColor(i)}"></span>
+            <input class="chart-form-input" data-row-name="${i}" value="${escapeHtml(r[0])}" placeholder="名称" autocomplete="off">
+            <input class="chart-form-input chart-form-value" data-row-value="${i}" type="number" inputmode="decimal" value="${escapeHtml(r[1])}" placeholder="数值">
+            <button type="button" class="chart-form-mini" data-row-del="${i}" aria-label="删除这一项">×</button>
+          </div>`).join('');
+      }
+
+      showModal(
+        `<div class="sheet chart-editor-sheet">
+          <div class="sheet-handle"></div>
+          <div class="sheet-header">
+            <h3 class="sheet-title">${isEdit ? '编辑图表' : '插入图表'}</h3>
+            <button class="pill-action-btn" id="chartCancel">取消</button>
+          </div>
+          <div class="chart-type-seg">${typeBtn('bar', '柱状图')}${typeBtn('pie', '饼图')}${typeBtn('tree', '树状图')}</div>
+          <input class="chart-form-input chart-form-title" id="chartTitleInput" value="${escapeHtml(draft.title)}" placeholder="图表标题（可不填）" autocomplete="off">
+          <div class="chart-form-rows">${rowsHtml}</div>
+          <button type="button" class="chart-form-add" id="chartAddRow">${draft.type === 'tree' ? '＋ 添加一个节点' : '＋ 添加一项数据'}</button>
+          <div class="chart-form-preview-label">实时预览 · 自动适配屏幕宽度</div>
+          <div class="chart-form-preview md-chart-block" id="chartPreview"></div>
+          <div class="sheet-btn-row chart-form-actions">
+            ${isEdit ? `<button class="pill-action-btn danger" id="chartDelete">${deleteArmed ? '确认删除？' : '删除图表'}</button>` : ''}
+            <span class="chart-form-spacer"></span>
+            <button class="pill-action-btn primary" id="chartSave">${isEdit ? '保存修改' : '插入笔记'}</button>
+          </div>
+        </div>`
+      );
+
+      const previewEl = $('chartPreview');
+      const refreshPreview = () => {
+        const parsed = draftParsed();
+        previewEl.innerHTML = parsed
+          ? renderChartInnerHtml(parsed, { interactive: false, blockKey: 'form' })
+          : '<p class="chart-form-empty">填好名称和数值后，这里会显示预览。</p>';
+      };
+      refreshPreview();
+
+      $('chartCancel').onclick = closeModal;
+      $('chartTitleInput').oninput = e => {
+        draft.title = e.target.value;
+        refreshPreview();
+      };
+      document.querySelectorAll('[data-chart-type]').forEach(btn => {
+        btn.onclick = () => {
+          const next = btn.getAttribute('data-chart-type');
+          if (next === draft.type) return;
+          if (next === 'tree' && !treeTouched && draft.rows.length) {
+            draft.treeRows = [[draft.title.trim() || '主题', 0], ...draft.rows.map(r => [String(r[0]), 1])];
+          }
+          if (next !== 'tree' && !rowsTouched && draft.treeRows.length > 1) {
+            draft.rows = draft.treeRows.filter(n => n[1] === 1).map((n, i) => [String(n[0]), [100, 60, 30][i] || 20]);
+            if (!draft.rows.length) draft.rows = [['分类一', 100]];
+          }
+          draft.type = next;
+          deleteArmed = false;
+          renderForm();
+        };
+      });
+      $('chartAddRow').onclick = () => {
+        if (draft.type === 'tree') {
+          draft.treeRows.push(['新节点', 1]);
+          treeTouched = true;
+        } else {
+          draft.rows.push([`分类${draft.rows.length + 1}`, 20]);
+          rowsTouched = true;
+        }
+        renderForm();
+      };
+
+      document.querySelectorAll('[data-row-name]').forEach(inp => {
+        inp.oninput = () => {
+          draft.rows[Number(inp.getAttribute('data-row-name'))][0] = inp.value;
+          rowsTouched = true;
+          refreshPreview();
+        };
+      });
+      document.querySelectorAll('[data-row-value]').forEach(inp => {
+        inp.oninput = () => {
+          draft.rows[Number(inp.getAttribute('data-row-value'))][1] = inp.value === '' ? '' : Number(inp.value);
+          rowsTouched = true;
+          refreshPreview();
+        };
+      });
+      document.querySelectorAll('[data-row-del]').forEach(btn => {
+        btn.onclick = () => {
+          draft.rows.splice(Number(btn.getAttribute('data-row-del')), 1);
+          rowsTouched = true;
+          renderForm();
+        };
+      });
+      document.querySelectorAll('[data-tree-name]').forEach(inp => {
+        inp.oninput = () => {
+          draft.treeRows[Number(inp.getAttribute('data-tree-name'))][0] = inp.value;
+          treeTouched = true;
+          refreshPreview();
+        };
+      });
+      const bindTreeBtn = (attr, fn) => {
+        document.querySelectorAll(`[${attr}]`).forEach(btn => {
+          btn.onclick = () => {
+            fn(Number(btn.getAttribute(attr)));
+            treeTouched = true;
+            renderForm();
+          };
+        });
+      };
+      bindTreeBtn('data-tree-out', i => {
+        if (i > 0) draft.treeRows[i][1] = Math.max(1, draft.treeRows[i][1] - 1);
+      });
+      bindTreeBtn('data-tree-in', i => {
+        if (i > 0) draft.treeRows[i][1] = Math.min(draft.treeRows[i - 1][1] + 1, draft.treeRows[i][1] + 1);
+      });
+      bindTreeBtn('data-tree-child', i => {
+        draft.treeRows.splice(i + 1, 0, ['新节点', draft.treeRows[i][1] + 1]);
+      });
+      bindTreeBtn('data-tree-del', i => {
+        if (draft.treeRows.length > 1) draft.treeRows.splice(i, 1);
+      });
+
+      if (isEdit) {
+        $('chartDelete').onclick = () => {
+          if (!deleteArmed) {
+            deleteArmed = true;
+            renderForm();
+            return;
+          }
+          closeModal();
+          if (replaceChartBlockLines(options.start, options.end, null)) showToast('已删除图表');
+        };
+      }
+      $('chartSave').onclick = () => {
+        const parsed = draftParsed();
+        if (!parsed) {
+          showToast(draft.type === 'pie' ? '饼图至少需要一项大于 0 的数据' : '请先填好名称和数值');
+          return;
+        }
+        const cleanDraft = parsed.kind === 'tree'
+          ? { type: 'tree', title: parsed.title, treeRows: parsed.nodes }
+          : { type: parsed.type, title: parsed.title, rows: parsed.rows };
+        const blockText = serializeChartBlock(cleanDraft);
+        closeModal();
+        if (isEdit) {
+          if (replaceChartBlockLines(options.start, options.end, blockText)) showToast('图表已更新');
+        } else {
+          insertChartAtCursor(blockText);
+          $('editorBody').focus();
+          showToast('已插入图表，切换到阅读视图可查看，点按图表可修改');
+        }
+      };
+    };
+
+    renderForm();
+  }
+
+  function openInsertChartEditor() {
+    if (ui.editorPreviewMode) return;
+    openChartEditor({ mode: 'insert' });
+  }
+
+  function openEditChartAtBlock(blockEl) {
+    const start = Number(blockEl.getAttribute('data-raw-start'));
+    const end = Number(blockEl.getAttribute('data-raw-end'));
+    const lines = $('editorBody').value.split(/\r?\n/);
+    if (Number.isNaN(start) || Number.isNaN(end) || start < 0 || end >= lines.length) return;
+    const fence = lines[start].trim().match(/^```\s*([A-Za-z]+)?/);
+    const parsed = parseChartBlock(fence ? fence[1] : '', lines.slice(start + 1, end));
+    if (!parsed) return;
+    openChartEditor({ mode: 'edit', parsed, start, end });
+  }
+
   function renderMarkdownPreview(title, content) {
     const lines = String(content || '').split(/\r?\n/);
     const html = [];
@@ -2013,9 +2646,10 @@
         continue;
       }
 
-      // 围栏代码块
+      // 围栏代码块（chart / tree 渲染为图表，数据无效时降级为代码块）
       if (/^```/.test(trimmed)) {
         const start = i;
+        const fenceLang = (trimmed.match(/^```\s*([A-Za-z]+)?/) || [])[1] || '';
         i++;
         const codeLines = [];
         while (i < lines.length && !/^```/.test(lines[i].trim())) {
@@ -2024,7 +2658,12 @@
         }
         const end = i < lines.length ? i : i - 1;
         if (i < lines.length) i++;
-        html.push(`<pre class="md-code-block md-copy-block" data-raw-start="${start}" data-raw-end="${end}"><code>${escapeHtml(codeLines.join('\n'))}</code></pre>`);
+        const parsedChart = parseChartBlock(fenceLang, codeLines);
+        if (parsedChart) {
+          html.push(renderChartBlockHtml(parsedChart, start, end));
+        } else {
+          html.push(`<pre class="md-code-block md-copy-block" data-raw-start="${start}" data-raw-end="${end}"><code>${escapeHtml(codeLines.join('\n'))}</code></pre>`);
+        }
         continue;
       }
 
@@ -2040,7 +2679,7 @@
       // 水平分隔线（实线 / 虚线 / 波浪线 / 双线）
       const hrStyle = detectHrStyle(trimmed);
       if (hrStyle) {
-        html.push(`<hr class="md-hr md-hr-${hrStyle} md-copy-block" data-raw-start="${i}" data-raw-end="${i}" data-hr-line="1">`);
+        html.push(`<div class="md-hr md-hr-${hrStyle} md-copy-block" data-raw-start="${i}" data-raw-end="${i}" data-hr-line="1" role="separator"><span class="md-hr-ornament"></span></div>`);
         i++;
         continue;
       }
@@ -2144,7 +2783,7 @@
     if (!html.length) {
       html.push('<p style="color:var(--text-muted)">（空内容，点击右上角图标返回纯文本编辑）</p>');
     } else {
-      html.push('<div class="md-preview-hint">长按任意段落可复制纯文本（自动剔除 Markdown 符号）</div>');
+      html.push('<div class="md-preview-hint">长按任意段落可复制纯文本（自动剔除 Markdown 符号）· 点按图表可修改</div>');
     }
     return html.join('');
   }
@@ -2202,7 +2841,13 @@
         rawText = blockEl.textContent || '';
       }
     }
-    const cleanBlock = stripMarkdownSymbols(rawText) || (blockEl.textContent || '').trim();
+    let cleanBlock = stripMarkdownSymbols(rawText) || (blockEl.textContent || '').trim();
+    if (blockEl.getAttribute('data-chart-block') === '1') {
+      const rawLines = rawText.split(/\r?\n/);
+      const fence = (rawLines[0] || '').trim().match(/^```\s*([A-Za-z]+)?/);
+      const parsed = parseChartBlock(fence ? fence[1] : '', rawLines.slice(1, -1));
+      if (parsed) cleanBlock = chartPlainText(parsed);
+    }
     const fullClean = stripMarkdownSymbols(
       ($('editorTitle').value.trim() ? `${$('editorTitle').value.trim()}\n\n` : '') + $('editorBody').value
     );
@@ -2602,6 +3247,7 @@
         continue;
       }
       if (/^```/.test(trimmed)) {
+        const fenceLang = (trimmed.match(/^```\s*([A-Za-z]+)?/) || [])[1] || '';
         i++;
         const codeLines = [];
         while (i < lines.length && !/^```/.test(lines[i].trim())) {
@@ -2609,7 +3255,9 @@
           i++;
         }
         if (i < lines.length) i++;
-        blocks.push({ type: 'code', text: codeLines.join('\n') || ' ' });
+        const parsedChart = parseChartBlock(fenceLang, codeLines);
+        if (parsedChart) blocks.push({ type: 'chart', parsed: parsedChart });
+        else blocks.push({ type: 'code', text: codeLines.join('\n') || ' ' });
         continue;
       }
       const hm = line.match(/^(#{1,6})\s+(.+?)\s*#*\s*$/);
@@ -2736,8 +3384,14 @@
         return;
       }
       if (block.type === 'hr') {
-        laid.push({ kind: 'hr', x: padX, y: y + 10, w: maxW, style: block.style });
-        y += 36;
+        laid.push({ kind: 'hr', x: padX, y: y + 18, w: maxW, style: block.style });
+        y += 52;
+        return;
+      }
+      if (block.type === 'chart') {
+        const chartH = canvasChartHeight(block.parsed, maxW);
+        laid.push({ kind: 'chart', x: padX, y, w: maxW, h: chartH, parsed: block.parsed });
+        y += chartH + 16;
         return;
       }
       if (block.type === 'code') {
@@ -2813,39 +3467,279 @@
     return { padX, padTop, padBottom, maxW, title, titleLines, laid, footerY, height, note };
   }
 
-  function drawCanvasHr(ctx, x, y, w, style, color) {
-    ctx.save();
-    ctx.strokeStyle = color;
-    ctx.fillStyle = color;
-    ctx.lineWidth = style === 'double' ? 1.5 : 1.6;
-    if (style === 'dashed') {
-      ctx.setLineDash([8, 7]);
-      ctx.beginPath();
-      ctx.moveTo(x, y);
-      ctx.lineTo(x + w, y);
-      ctx.stroke();
-    } else if (style === 'double') {
-      ctx.beginPath();
-      ctx.moveTo(x, y - 3);
-      ctx.lineTo(x + w, y - 3);
-      ctx.moveTo(x, y + 3);
-      ctx.lineTo(x + w, y + 3);
-      ctx.stroke();
-    } else if (style === 'wavy') {
-      ctx.beginPath();
-      const amp = 4;
-      const wave = 18;
-      ctx.moveTo(x, y);
-      for (let px = 0; px <= w; px += 2) {
-        ctx.lineTo(x + px, y + Math.sin((px / wave) * Math.PI * 2) * amp);
-      }
-      ctx.stroke();
-    } else {
-      ctx.beginPath();
-      ctx.moveTo(x, y);
-      ctx.lineTo(x + w, y);
-      ctx.stroke();
+  // ===== v1.10.0 分享图片中的图表绘制（与阅读视图同一套数据） =====
+  function canvasChartHeight(parsed, maxW) {
+    const titleH = parsed.title ? 44 : 8;
+    if (parsed.kind === 'tree') {
+      const maxLevel = Math.max(...parsed.nodes.map(n => n[1]), 0);
+      return titleH + (maxLevel + 1) * 104 + 16;
     }
+    if (parsed.type === 'pie') {
+      return titleH + Math.max(270, parsed.rows.length * 46 + 30);
+    }
+    if (parsed.rows.length > 7) return titleH + parsed.rows.length * 52 + 20;
+    return titleH + 330;
+  }
+
+  function drawCanvasChart(ctx, item, palette) {
+    const { x, y, w, parsed } = item;
+    ctx.save();
+    ctx.fillStyle = palette.codeBg;
+    canvasRoundRect(ctx, x, y, w, item.h, 18);
+    ctx.fill();
+    let top = y + 14;
+    if (parsed.title) {
+      ctx.fillStyle = palette.title;
+      ctx.font = `bold 27px ${SHARE_FONT}`;
+      ctx.textAlign = 'center';
+      ctx.fillText(parsed.title, x + w / 2, top + 24, w - 40);
+      ctx.textAlign = 'left';
+      top += 44;
+    }
+    const innerX = x + 26;
+    const innerW = w - 52;
+    const innerH = item.h - (top - y) - 18;
+
+    if (parsed.kind === 'tree') {
+      const roots = buildTreeNodes(parsed.nodes);
+      let leafCount = 0;
+      const assignLeaf = node => {
+        if (!node.children.length) {
+          node.leafX = leafCount;
+          leafCount++;
+        } else {
+          node.children.forEach(assignLeaf);
+          node.leafX = (node.children[0].leafX + node.children[node.children.length - 1].leafX) / 2;
+        }
+      };
+      roots.forEach(assignLeaf);
+      leafCount = Math.max(1, leafCount);
+      const slotW = innerW / leafCount;
+      const fontSize = slotW >= 110 ? 24 : slotW >= 84 ? 21 : slotW >= 62 ? 18 : 15;
+      const maxNodeW = leafCount <= 2 ? 300 : Math.max(52, Math.min(190, slotW - 10));
+      const measure = node => {
+        const units = [...node.text].reduce((s, ch) => s + (/[\u1100-\u9fff\uf900-\ufaff\uff00-\uffef]/.test(ch) ? 1 : 0.55), 0);
+        node.w = Math.max(64, Math.min(maxNodeW, units * fontSize + 36));
+        node.lines = wrapSvgLabel(node.text, Math.max(2.4, (node.w - 20) / fontSize), 3);
+        node.h = Math.max(52, node.lines.length * (fontSize + 5) + 20);
+        node.cx = innerX + (node.leafX + 0.5) * slotW;
+        node.children.forEach(measure);
+      };
+      roots.forEach(measure);
+      const levelH = {};
+      const collect = node => {
+        levelH[node.level] = Math.max(levelH[node.level] || 0, node.h);
+        node.children.forEach(collect);
+      };
+      roots.forEach(collect);
+      const levelTop = {};
+      let cursorY = top + 8;
+      Object.keys(levelH).map(Number).sort((a, b) => a - b).forEach(lv => {
+        levelTop[lv] = cursorY;
+        cursorY += levelH[lv] + 52;
+      });
+      const drawNode = node => {
+        const cy = levelTop[node.level] + levelH[node.level] / 2;
+        node.children.forEach(child => {
+          const childCy = levelTop[child.level] + levelH[child.level] / 2;
+          ctx.strokeStyle = child.color;
+          ctx.globalAlpha = 0.8;
+          ctx.lineWidth = 3;
+          ctx.beginPath();
+          ctx.moveTo(node.cx, cy + node.h / 2);
+          ctx.bezierCurveTo(node.cx, cy + node.h / 2 + 30, child.cx, childCy - child.h / 2 - 30, child.cx, childCy - child.h / 2);
+          ctx.stroke();
+          ctx.globalAlpha = 1;
+          drawNode(child);
+        });
+        const nx = Math.max(innerX - 14, Math.min(innerX + innerW - node.w + 14, node.cx - node.w / 2));
+        const ny = cy - node.h / 2;
+        const isRoot = node.level === 0 && roots.length === 1;
+        if (isRoot) {
+          const grad = ctx.createLinearGradient(nx, ny, nx + node.w, ny + node.h);
+          grad.addColorStop(0, '#FFC65C');
+          grad.addColorStop(1, '#F08A00');
+          ctx.fillStyle = grad;
+        } else {
+          ctx.fillStyle = node.color;
+          ctx.globalAlpha = 0.18;
+        }
+        canvasRoundRect(ctx, nx, ny, node.w, node.h, Math.min(26, node.h / 2));
+        ctx.fill();
+        ctx.globalAlpha = 1;
+        ctx.strokeStyle = node.color;
+        ctx.lineWidth = 2.4;
+        canvasRoundRect(ctx, nx, ny, node.w, node.h, Math.min(26, node.h / 2));
+        ctx.stroke();
+        ctx.fillStyle = isRoot ? '#241600' : palette.title;
+        ctx.font = `${isRoot ? 'bold ' : '600 '}${fontSize}px ${SHARE_FONT}`;
+        ctx.textAlign = 'center';
+        node.lines.forEach((ln, li) => {
+          ctx.fillText(ln, nx + node.w / 2, cy + (li - (node.lines.length - 1) / 2) * (fontSize + 5) + fontSize * 0.36);
+        });
+        ctx.textAlign = 'left';
+      };
+      roots.forEach(drawNode);
+    } else if (parsed.type === 'pie') {
+      const positive = parsed.rows
+        .map((r, i) => ({ name: r[0], value: Number(r[1]) || 0, color: chartColor(i) }))
+        .filter(r => r.value > 0);
+      const total = positive.reduce((s, r) => s + r.value, 0) || 1;
+      const cx = innerX + 132;
+      const cy = top + innerH / 2;
+      const rOut = Math.min(122, innerH / 2 - 8);
+      const rIn = rOut * 0.58;
+      let angle = -Math.PI / 2;
+      positive.forEach(r => {
+        const sweep = (r.value / total) * Math.PI * 2;
+        ctx.fillStyle = r.color;
+        ctx.beginPath();
+        ctx.arc(cx, cy, rOut, angle, angle + sweep);
+        ctx.arc(cx, cy, rIn, angle + sweep, angle, true);
+        ctx.closePath();
+        ctx.fill();
+        angle += sweep;
+      });
+      const legendX = innerX + 292;
+      const rowH = 46;
+      let ly = cy - ((positive.length - 1) * rowH) / 2;
+      positive.forEach(r => {
+        ctx.fillStyle = r.color;
+        canvasRoundRect(ctx, legendX, ly - 14, 20, 20, 6);
+        ctx.fill();
+        ctx.fillStyle = palette.body;
+        ctx.font = `23px ${SHARE_FONT}`;
+        const pct = Math.round((r.value / total) * 1000) / 10;
+        ctx.fillText(`${r.name}  ${formatChartValue(r.value)}  ${pct}%`, legendX + 34, ly + 4, innerX + innerW - legendX - 34);
+        ly += rowH;
+      });
+    } else if (parsed.rows.length > 7) {
+      const rows = parsed.rows;
+      const rowH = Math.min(52, innerH / rows.length);
+      const labelW = 130;
+      const barMaxW = innerW - labelW - 96;
+      const max = Math.max(...rows.map(r => Math.abs(Number(r[1]) || 0)), 1);
+      rows.forEach((r, i) => {
+        const ry = top + 8 + i * rowH;
+        ctx.fillStyle = palette.body;
+        ctx.font = `22px ${SHARE_FONT}`;
+        ctx.textAlign = 'right';
+        ctx.fillText(wrapSvgLabel(r[0], 5.5, 1)[0], innerX + labelW - 12, ry + 24);
+        ctx.textAlign = 'left';
+        const bw = Math.max(6, (Math.abs(Number(r[1]) || 0) / max) * barMaxW);
+        ctx.fillStyle = chartColor(i);
+        canvasRoundRect(ctx, innerX + labelW, ry + 2, bw, 28, 14);
+        ctx.fill();
+        ctx.fillStyle = palette.title;
+        ctx.font = `bold 22px ${SHARE_FONT}`;
+        ctx.fillText(formatChartValue(r[1]), innerX + labelW + bw + 12, ry + 24);
+      });
+    } else {
+      const rows = parsed.rows;
+      const values = rows.map(r => Number(r[1]) || 0);
+      const maxV = Math.max(...values, 0);
+      const minV = Math.min(...values, 0);
+      const range = (maxV - minV) || 1;
+      const plotTop = top + 42;
+      const plotBottom = top + innerH - 58;
+      const yOf = v => plotBottom - ((v - minV) / range) * (plotBottom - plotTop);
+      const baseY = yOf(0);
+      ctx.strokeStyle = palette.muted;
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.moveTo(innerX - 8, baseY);
+      ctx.lineTo(innerX + innerW + 8, baseY);
+      ctx.stroke();
+      const slot = innerW / rows.length;
+      const barW = Math.min(78, slot - 22);
+      rows.forEach((r, i) => {
+        const v = Number(r[1]) || 0;
+        const cx = innerX + slot * i + slot / 2;
+        const by = Math.min(yOf(v), baseY);
+        const bh = Math.max(6, Math.abs(yOf(v) - baseY));
+        ctx.fillStyle = chartColor(i);
+        canvasRoundRect(ctx, cx - barW / 2, by, barW, bh, Math.min(13, barW / 2));
+        ctx.fill();
+        ctx.fillStyle = palette.title;
+        ctx.font = `bold 23px ${SHARE_FONT}`;
+        ctx.textAlign = 'center';
+        ctx.fillText(formatChartValue(v), cx, v >= 0 ? by - 12 : by + bh + 30);
+        ctx.fillStyle = palette.body;
+        ctx.font = `22px ${SHARE_FONT}`;
+        wrapSvgLabel(r[0], Math.max(2.4, slot / 24), 2).forEach((ln, li) => {
+          ctx.fillText(ln, cx, plotBottom + 34 + li * 27);
+        });
+        ctx.textAlign = 'left';
+      });
+    }
+    ctx.restore();
+  }
+
+  function drawCanvasHr(ctx, x, y, w, style, palette) {
+    // v1.10.0：全宽渐隐线 + 中心暖黄菱形饰点，与阅读视图一致
+    const muted = (palette && palette.muted) || '#8E8E93';
+    const gap = 26;
+    const mid = x + w / 2;
+    ctx.save();
+    ctx.lineWidth = 2.6;
+    ctx.lineCap = 'round';
+    const segments = [[x, mid - gap], [mid + gap, x + w]];
+    segments.forEach(([x0, x1], segIdx) => {
+      if (x1 <= x0) return;
+      const grad = ctx.createLinearGradient(x0, y, x1, y);
+      if (segIdx === 0) {
+        grad.addColorStop(0, `${muted}00`);
+        grad.addColorStop(0.55, muted);
+        grad.addColorStop(1, 'rgba(245, 166, 35, 0.85)');
+      } else {
+        grad.addColorStop(0, 'rgba(245, 166, 35, 0.85)');
+        grad.addColorStop(0.45, muted);
+        grad.addColorStop(1, `${muted}00`);
+      }
+      ctx.strokeStyle = grad;
+      if (style === 'dashed') {
+        ctx.setLineDash([11, 9]);
+        ctx.beginPath();
+        ctx.moveTo(x0, y);
+        ctx.lineTo(x1, y);
+        ctx.stroke();
+        ctx.setLineDash([]);
+      } else if (style === 'double') {
+        ctx.lineWidth = 2;
+        [-5, 5].forEach(dy => {
+          ctx.beginPath();
+          ctx.moveTo(x0, y + dy);
+          ctx.lineTo(x1, y + dy);
+          ctx.stroke();
+        });
+      } else if (style === 'wavy') {
+        ctx.strokeStyle = 'rgba(245, 166, 35, 0.8)';
+        ctx.beginPath();
+        const amp = 6;
+        const wave = 30;
+        ctx.moveTo(x0, y);
+        for (let px = 0; px <= x1 - x0; px += 3) {
+          ctx.lineTo(x0 + px, y + Math.sin((px / wave) * Math.PI * 2) * amp);
+        }
+        ctx.stroke();
+      } else {
+        ctx.beginPath();
+        ctx.moveTo(x0, y);
+        ctx.lineTo(x1, y);
+        ctx.stroke();
+      }
+    });
+    // 中心菱形饰点
+    ctx.translate(mid, y);
+    ctx.rotate(Math.PI / 4);
+    const grad = ctx.createLinearGradient(-8, -8, 8, 8);
+    grad.addColorStop(0, '#FFC65C');
+    grad.addColorStop(1, '#F08A00');
+    ctx.fillStyle = grad;
+    ctx.shadowColor = 'rgba(245, 166, 35, 0.55)';
+    ctx.shadowBlur = 12;
+    canvasRoundRect(ctx, -7.5, -7.5, 15, 15, 3.5);
+    ctx.fill();
     ctx.restore();
   }
 
@@ -2901,7 +3795,9 @@
           drawStyledCanvasLine(ctx, row, item.x, item.y + idx * item.lineH, palette, item.size, item.weight);
         });
       } else if (item.kind === 'hr') {
-        drawCanvasHr(ctx, item.x, item.y, item.w, item.style, palette.muted);
+        drawCanvasHr(ctx, item.x, item.y, item.w, item.style, palette);
+      } else if (item.kind === 'chart') {
+        drawCanvasChart(ctx, item, palette);
       } else if (item.kind === 'code') {
         ctx.fillStyle = palette.codeBg;
         canvasRoundRect(ctx, item.x, item.y, item.w, item.h, 10);
@@ -4823,6 +5719,7 @@
     $('btnEditorMore').onclick = openEditorMoreMenu;
     $('btnEditorFolderPick').onclick = pickFolderForActiveEditor;
     $('btnEditorHr').onclick = openDividerStyleSheet;
+    if ($('btnEditorChart')) $('btnEditorChart').onclick = openInsertChartEditor;
     $('btnEditorBullet').onclick = () => toggleEditorListMode('bullet');
     $('btnEditorNumber').onclick = () => toggleEditorListMode('number');
     $('editorBody').addEventListener('keydown', e => {
@@ -4902,6 +5799,7 @@
       block.classList.add('pressing');
       pvTimer = setTimeout(() => {
         const target = pvBlock;
+        ui.previewLongPressAt = Date.now();
         clearPvLongPress();
         if (navigator.vibrate) try { navigator.vibrate(18); } catch (_) {}
         if (target && target.getAttribute('data-hr-line') === '1') {
@@ -4929,6 +5827,22 @@
         return;
       }
       openParagraphCopySheet(block);
+    });
+    // 点按图表修改；点树节点角标折叠/展开（长按复制刚触发时不响应点按）
+    previewEl.addEventListener('click', e => {
+      if (Date.now() - (ui.previewLongPressAt || 0) < 700) return;
+      const toggle = e.target.closest('[data-tree-toggle]');
+      const chartBlock = e.target.closest('[data-chart-block="1"]');
+      if (toggle && chartBlock) {
+        const key = `L${chartBlock.getAttribute('data-raw-start')}:${toggle.getAttribute('data-tree-toggle')}`;
+        ui.chartCollapsed[key] = !ui.chartCollapsed[key];
+        const wrap = document.querySelector('.editor-body-wrap');
+        const prevScroll = wrap ? wrap.scrollTop : 0;
+        renderEditorPreviewContent();
+        if (wrap) wrap.scrollTop = prevScroll;
+        return;
+      }
+      if (chartBlock) openEditChartAtBlock(chartBlock);
     });
 
     // 拆分工作台

@@ -9,7 +9,7 @@
 4. 只改点名模块；完工必更新 `STATE.md`（≤ 20 行）；严禁写入任何签名密码、Token 或私钥。
 
 ## 2. 项目快照
-- **应用名 / 版本**：`md笔记` · `v1.9.0`（`versionCode: 10`）｜**包名**：`com.youhu.mdnotes`
+- **应用名 / 版本**：`md笔记` · `v1.10.0`（`versionCode: 11`）｜**包名**：`com.youhu.mdnotes`
 - **技术栈**：原生 HTML/CSS/JS 单页离线应用 + Capacitor 6 Android + 5 个原生插件
 - **在线试玩**：`https://larxgupaexvhjo4-spec.github.io/md-notes/www/`
 - **GitHub 仓**：`https://github.com/larxgupaexvhjo4-spec/md-notes`
