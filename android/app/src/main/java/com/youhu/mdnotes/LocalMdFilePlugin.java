@@ -44,6 +44,7 @@ public class LocalMdFilePlugin extends Plugin {
     public static final String ROOT_FOLDER_NAME = "MarkdownNotes";
     public static final String META_FILE_NAME = ".mdnotes_meta.json";
     public static final String HISTORY_DIR_NAME = ".mdnotes_history";
+    private static final String MIGRATED_MARKER = ".migrated_to_public";
     private final ExecutorService executor = Executors.newSingleThreadExecutor();
     private static volatile LocalMdFilePlugin activeInstance = null;
     private static volatile JSObject pendingIncoming = null;
@@ -177,8 +178,12 @@ public class LocalMdFilePlugin extends Plugin {
         executor.execute(() -> {
             try {
                 Context ctx = getContext();
-                File root = getNotesRootDir(ctx);
                 boolean granted = hasFullStoragePermission(ctx);
+                File root = getNotesRootDir(ctx);
+                int migratedFromPrivateCount = 0;
+                if (granted) {
+                    migratedFromPrivateCount = migrateLegacyPrivateDirToPublic(ctx, root);
+                }
 
                 JSArray folders = new JSArray();
                 JSArray notes = new JSArray();
@@ -197,6 +202,7 @@ public class LocalMdFilePlugin extends Plugin {
                 ret.put("folders", folders);
                 ret.put("notes", notes);
                 ret.put("metaJson", metaJson);
+                ret.put("migratedFromPrivateCount", migratedFromPrivateCount);
                 call.resolve(ret);
             } catch (Exception ex) {
                 call.reject("读取本地笔记失败: " + ex.getMessage());
@@ -1070,6 +1076,69 @@ public class LocalMdFilePlugin extends Plugin {
         chooser.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
         chooser.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
         ctx.startActivity(chooser);
+    }
+
+    private int migrateLegacyPrivateDirToPublic(Context ctx, File publicRoot) {
+        try {
+            File privateBase = ctx.getExternalFilesDir(Environment.DIRECTORY_DOCUMENTS);
+            if (privateBase == null) privateBase = ctx.getFilesDir();
+            File privateRoot = new File(privateBase, ROOT_FOLDER_NAME);
+            if (!privateRoot.exists() || !privateRoot.isDirectory()) return 0;
+            if (privateRoot.getCanonicalPath().equals(publicRoot.getCanonicalPath())) return 0;
+            File marker = new File(privateRoot, MIGRATED_MARKER);
+            if (marker.exists()) return 0;
+
+            int migrated = 0;
+            migrated += mergeDirMdFiles(privateRoot, publicRoot, true);
+            migrated += mergeDirMdFiles(new File(privateRoot, ".private"), new File(publicRoot, ".private"), false);
+            migrated += mergeDirMdFiles(new File(privateRoot, ".trash"), new File(publicRoot, ".trash"), false);
+
+            File privMeta = new File(privateRoot, META_FILE_NAME);
+            File pubMeta = new File(publicRoot, META_FILE_NAME);
+            if (privMeta.exists() && privMeta.isFile() && !pubMeta.exists()) {
+                copyFile(privMeta, pubMeta);
+            }
+
+            writeTextFile(marker, "migrated=" + migrated + "\ntime=" + System.currentTimeMillis() + "\n");
+            return migrated;
+        } catch (Exception ignored) {
+            return 0;
+        }
+    }
+
+    private int mergeDirMdFiles(File srcDir, File dstDir, boolean includeSubdirs) throws IOException {
+        if (!srcDir.exists() || !srcDir.isDirectory()) return 0;
+        File[] children = srcDir.listFiles();
+        if (children == null) return 0;
+        int copied = 0;
+        for (File f : children) {
+            String name = f.getName();
+            if (name.startsWith(".")) continue;
+            if (f.isDirectory()) {
+                if (includeSubdirs) {
+                    copied += mergeDirMdFiles(f, new File(dstDir, name), true);
+                }
+            } else if (f.isFile() && isMarkdownFile(name)) {
+                if (!dstDir.exists()) {
+                    //noinspection ResultOfMethodCallIgnored
+                    dstDir.mkdirs();
+                }
+                File sameName = new File(dstDir, name);
+                if (sameName.exists()) {
+                    String srcText = readTextFile(f);
+                    String dstText = readTextFile(sameName);
+                    if (srcText.equals(dstText)) {
+                        continue;
+                    }
+                    String unique = makeUniqueFileName(dstDir, name);
+                    copyFile(f, new File(dstDir, unique));
+                } else {
+                    copyFile(f, sameName);
+                }
+                copied++;
+            }
+        }
+        return copied;
     }
 
     private void scanNormalTree(File dir, String relPrefix, JSArray folders, JSArray notes) throws IOException {

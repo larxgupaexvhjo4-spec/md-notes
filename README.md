@@ -9,21 +9,21 @@
   - 备用（CDN 加速）：https://cdn.jsdelivr.net/gh/larxgupaexvhjo4-spec/md-notes@main/www/index.html
 - **安卓 APK 下载页（GitHub Release）**：
   - https://github.com/larxgupaexvhjo4-spec/md-notes/releases/latest
-- **国内免梯子直连下载 APK（v1.8.0）**：
-  - https://hk.gh-proxy.org/https://github.com/larxgupaexvhjo4-spec/md-notes/releases/download/v1.8.0/MdNotes-v1.8.0.apk
-  - https://gh-proxy.org/https://github.com/larxgupaexvhjo4-spec/md-notes/releases/download/v1.8.0/MdNotes-v1.8.0.apk
-  - https://gh-proxy.com/https://github.com/larxgupaexvhjo4-spec/md-notes/releases/download/v1.8.0/MdNotes-v1.8.0.apk
-  - https://ghproxy.net/https://github.com/larxgupaexvhjo4-spec/md-notes/releases/download/v1.8.0/MdNotes-v1.8.0.apk
+- **国内免梯子直连下载 APK（v1.9.0）**：
+  - https://hk.gh-proxy.org/https://github.com/larxgupaexvhjo4-spec/md-notes/releases/download/v1.9.0/MdNotes-v1.9.0.apk
+  - https://gh-proxy.org/https://github.com/larxgupaexvhjo4-spec/md-notes/releases/download/v1.9.0/MdNotes-v1.9.0.apk
+  - https://gh-proxy.com/https://github.com/larxgupaexvhjo4-spec/md-notes/releases/download/v1.9.0/MdNotes-v1.9.0.apk
+  - https://ghproxy.net/https://github.com/larxgupaexvhjo4-spec/md-notes/releases/download/v1.9.0/MdNotes-v1.9.0.apk
 
 ## 核心特性
 
-- **仿 OPPO 便签视觉**：纯黑深色（默认）/ 极浅灰白 / 跟随系统三主题 + 暖黄 `#F5A623`；首页去掉多余「便签」大标题，放大可左右滑动的文件夹胶囊。
+- **仿 OPPO 便签视觉**：纯黑深色（默认）/ 极浅灰白 / 跟随系统三主题 + 暖黄 `#F5A623`；首页锁定「全部」为唯一底板视图（左侧「全部」胶囊常驻）。
 - **极简纯文本编辑 + 纯净阅读视图**：默认纯文本无底部工具栏、撤销/重做、信息栏点夹快移、每字防抖 + 生命周期强存；顶栏单键秒切 Markdown 阅读视图（待办清单直接勾选回写、长按段落复制剔除符号的纯文本直粘微信）；右上角 `⋮` 内置「页内查找与替换」「文档大纲」与「历史版本」（`.mdnotes_history/` 滚动保留 5 份）。
 - **系统分享接收与搜索升级**：支持其他 App 分享文本/链接（二选一新建笔记或追加到带时间戳的「灵感箱」末尾）；搜索结果卡片截取并暖黄 `#F5A623` 高亮命中行，支持「全部 / 当前文件夹」切换胶囊。
-- **多层树形分组**：12 色 × 21 图标自定义；「管理」模式支持置顶/编辑/移动及「取消」回滚；长按自由拖动排序/拖入嵌套/回根目录；向下展开显示子文件夹与便签标题。
+- **「分组」页与多层树形目录**：仿 OPPO 三卡片布局（「全部便签」/「我的分组」首行内置「默认」+ 实心彩色笔记本 /「私密便签」+「最近删除」）；管理态支持左侧 `≡` 长按自由拖动排序/嵌套、多选暖黄勾选框、底部 4 键悬浮栏（编辑 / 置顶 / 设为私密 / 多选一键删除文件夹，内部笔记移入最近删除 30 天）。
 - **批量分享（无下载）**：顶栏一键进入批量编辑或批量分享（右侧顺序：`全选 · 取消 · 完成`）；支持每篇独立图片 / 合并长图 / `.md` 原文件 / 纯文本直连分享至微信等其他 App。
 - **笔记合体与拆分**：多篇按顺序「合体」（`## 标题` 分隔）；单篇可「拆分」成任意多篇（点行自由插刀 + 按 `##` / `#` / `---` / 空行一键预切，自动提取标题）。
-- **隐私与换机**：3×3 九宫格手势密码 + 系统指纹/面容锁（切后台 30 秒自动锁定）；30 天回收站自动清理；外部 `.md` 一键「整夹移入」自动建多层分组与「常驻自动导入文件夹」静默同步；`.mdpack` 单文件全量打包微信换机迁移。
+- **隐私、防丢与换机**：3×3 九宫格手势密码 + 系统指纹/面容锁（切后台 30 秒自动锁定）；30 天回收站自动清理；启动/更新/切回前台自动重扫本地根目录并无损抢救旧私有目录遗留笔记（设置页支持手动「重扫」）；外部 `.md` 一键「整夹移入」自动建多层分组与「常驻自动导入文件夹」静默同步；`.mdpack` 单文件全量打包微信换机迁移。
 - **手势与更新**：屏幕左右边缘侧滑返回上一步（带暖黄指示条）；固定签名 Release APK，后续覆盖升级不丢本地数据，应用内多镜像免翻墙自动检测更新。
 
 ## 目录结构

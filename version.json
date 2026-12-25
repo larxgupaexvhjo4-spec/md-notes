@@ -1,20 +1,20 @@
 {
-  "version": "1.8.0",
-  "versionCode": 9,
-  "publishedAt": "2026-12-25T11:52:00.000Z",
+  "version": "1.9.0",
+  "versionCode": 10,
+  "publishedAt": "2026-12-25T13:25:00.000Z",
   "forceUpdate": false,
   "notes": [
-    "扫描外部 .md 新增「整夹移入」：在自由浏览目录中可一键将本机文件夹（含多层子文件夹）移入笔记，自动按目录树创建/合并对应多层分组",
-    "安全移动语义：仅移动 .md/.markdown，非 .md 文件原样保留防误删；空源目录自动清理，受保护系统目录永不删除；同名 .md 自动追加 (1) 防覆盖",
-    "新增「常驻自动导入文件夹」（扫描弹窗与设置页双入口）：绑定后打开应用或切回前台自动静默移入新增 .md 并同步分组，支持立即同步、暂停/开启自动与解绑",
-    "修复扫描弹窗切换「导入至」目标分组时丢失当前浏览目录的问题，网页版「打开本机文件夹」同步支持按目录树建分组"
+    "「分组」页仿 OPPO 全面改版：标题改为「分组」，右上角新增新建与管理图标；三卡片结构（「全部便签」/「我的分组」首行内置「默认」+ 实心彩色笔记本 /「私密便签」+「最近删除」）",
+    "管理/多选态升级：左上「完成」胶囊、居中「已选择N项」、左侧 ≡ 长按自由拖动排序与嵌套、右侧暖黄圆角勾选框、底部 4 键悬浮药丸栏（编辑 / 置顶 / 设为私密 / 多选一键删除文件夹，内部笔记安全移入最近删除 30 天）",
+    "防丢失升级：每次启动/版本更新/切回前台自动全量扫描本地根目录补录笔记；开启权限后自动将旧私有目录遗留笔记无损合并回 Documents/MarkdownNotes/；无权限时禁止写入示例覆盖并引导恢复权限；设置页根目录旁新增「重扫」按钮",
+    "首页底板修复：锁定「全部」为唯一底板视图（左侧「全部」胶囊常驻），修复后退/侧滑或再点胶囊落入无标题根目录的问题"
   ],
-  "apkUrl": "https://github.com/larxgupaexvhjo4-spec/md-notes/releases/download/v1.8.0/MdNotes-v1.8.0.apk",
+  "apkUrl": "https://github.com/larxgupaexvhjo4-spec/md-notes/releases/download/v1.9.0/MdNotes-v1.9.0.apk",
   "apkUrls": [
-    "https://hk.gh-proxy.org/https://github.com/larxgupaexvhjo4-spec/md-notes/releases/download/v1.8.0/MdNotes-v1.8.0.apk",
-    "https://gh-proxy.org/https://github.com/larxgupaexvhjo4-spec/md-notes/releases/download/v1.8.0/MdNotes-v1.8.0.apk",
-    "https://gh-proxy.com/https://github.com/larxgupaexvhjo4-spec/md-notes/releases/download/v1.8.0/MdNotes-v1.8.0.apk",
-    "https://ghproxy.net/https://github.com/larxgupaexvhjo4-spec/md-notes/releases/download/v1.8.0/MdNotes-v1.8.0.apk",
-    "https://github.com/larxgupaexvhjo4-spec/md-notes/releases/download/v1.8.0/MdNotes-v1.8.0.apk"
+    "https://hk.gh-proxy.org/https://github.com/larxgupaexvhjo4-spec/md-notes/releases/download/v1.9.0/MdNotes-v1.9.0.apk",
+    "https://gh-proxy.org/https://github.com/larxgupaexvhjo4-spec/md-notes/releases/download/v1.9.0/MdNotes-v1.9.0.apk",
+    "https://gh-proxy.com/https://github.com/larxgupaexvhjo4-spec/md-notes/releases/download/v1.9.0/MdNotes-v1.9.0.apk",
+    "https://ghproxy.net/https://github.com/larxgupaexvhjo4-spec/md-notes/releases/download/v1.9.0/MdNotes-v1.9.0.apk",
+    "https://github.com/larxgupaexvhjo4-spec/md-notes/releases/download/v1.9.0/MdNotes-v1.9.0.apk"
   ]
 }

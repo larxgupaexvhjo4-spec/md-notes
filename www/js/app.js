@@ -2,7 +2,7 @@
 (function () {
   'use strict';
 
-  const { FOLDER_COLORS, FOLDER_ICONS, getColorHex, renderFolderIcon, renderUiIcon } = window.MdData;
+  const { FOLDER_COLORS, FOLDER_ICONS, getColorHex, renderFolderIcon, renderUiIcon, renderGroupBookIcon } = window.MdData;
   const B = window.MdBridge;
 
   // 当前界面状态
@@ -14,7 +14,9 @@
     selectedOrder: [],
     managerEditMode: false,
     managerSnapshot: null,
+    managerSelectedFolders: new Set(),
     expandedFolders: new Set(),
+    lastRootRescanAt: 0,
     privateUnlocked: false,
     privateBgAt: 0,
     activeNote: null, // 正在编辑的笔记对象（引用副本）
@@ -186,16 +188,20 @@
     $('searchBarIcon').innerHTML = renderUiIcon('search', 18);
 
     $('btnCloseManager').innerHTML = renderUiIcon('close', 20);
-    $('btnManagerAddFolder').innerHTML = renderUiIcon('folderPlus', 20);
-    $('iconAllNotes').innerHTML = renderUiIcon('allNotes', 18);
-    $('iconRootNotes').innerHTML = renderFolderIcon('notebook', 18);
-    $('iconPrivate').innerHTML = renderUiIcon('lock', 18);
-    $('iconTrash').innerHTML = renderUiIcon('trash', 18);
+    $('btnManagerAddFolder').innerHTML = renderUiIcon('notebookPlus', 20);
+    if ($('btnManagerManage')) $('btnManagerManage').innerHTML = renderUiIcon('listCheck', 20);
+    $('iconAllNotes').innerHTML = renderUiIcon('layers', 20);
+    $('iconPrivate').innerHTML = renderUiIcon('lock', 19);
+    if ($('privLockMini')) $('privLockMini').innerHTML = renderUiIcon('lock', 14);
+    $('iconTrash').innerHTML = renderUiIcon('trash', 19);
     $('chevAllNotes').innerHTML = renderUiIcon('chevronRight', 16);
-    $('chevRootNotes').innerHTML = renderUiIcon('chevronRight', 16);
     $('chevPrivate').innerHTML = renderUiIcon('chevronRight', 16);
     $('chevTrash').innerHTML = renderUiIcon('chevronRight', 16);
     $('btnManagerScan').innerHTML = `${renderUiIcon('scan', 18)}<span>扫描手机内的 .md</span>`;
+    if ($('btnMgrEdit')) $('btnMgrEdit').innerHTML = `${renderUiIcon('edit', 19)}<span>编辑</span>`;
+    if ($('btnMgrPin')) $('btnMgrPin').innerHTML = `${renderUiIcon('pin', 19)}<span>置顶</span>`;
+    if ($('btnMgrPrivate')) $('btnMgrPrivate').innerHTML = `${renderUiIcon('lock', 19)}<span>设为私密</span>`;
+    if ($('btnMgrDelete')) $('btnMgrDelete').innerHTML = `${renderUiIcon('trash', 19)}<span>删除</span>`;
 
     $('btnEditorBack').innerHTML = renderUiIcon('back', 20);
     $('btnEditorPreview').innerHTML = renderUiIcon('eye', 18);
@@ -226,15 +232,13 @@
     const topFolders = B.getDirectSubfolders('');
     const chips = [];
 
-    if (ui.viewScope.type === 'all') {
-      chips.push(
-        `<button class="capsule active" data-cap-type="all">
-          <span class="capsule-dot" style="background:#F5A623;color:#1A1200">${renderUiIcon('allNotes', 14)}</span>
-          <span>全部</span>
-          <span class="capsule-count">${B.countAllNormalNotes()}</span>
-        </button>`
-      );
-    }
+    chips.push(
+      `<button class="capsule ${ui.viewScope.type === 'all' ? 'active' : ''}" data-cap-type="all">
+        <span class="capsule-dot" style="background:#F5A623;color:#1A1200">${renderUiIcon('allNotes', 14)}</span>
+        <span>全部</span>
+        <span class="capsule-count">${B.countAllNormalNotes()}</span>
+      </button>`
+    );
 
     topFolders.forEach(f => {
       const meta = B.getFolderMeta(f.path);
@@ -266,9 +270,9 @@
         const type = btn.getAttribute('data-cap-type');
         const path = btn.getAttribute('data-cap-path') || '';
         exitBatchMode();
-        if (type === 'folder' && ui.viewScope.type === 'folder' && ui.viewScope.path === path) {
-          // 再次点击当前高亮文件夹胶囊回到根目录默认视图
-          ui.viewScope = { type: 'folder', path: '' };
+        if ((type === 'folder' && ui.viewScope.type === 'folder' && ui.viewScope.path === path) || (type === 'trash' && ui.viewScope.type === 'trash')) {
+          // 再次点击当前高亮文件夹/回收站胶囊回到「全部」底板视图
+          ui.viewScope = { type: 'all' };
         } else {
           ui.viewScope = type === 'folder' ? { type: 'folder', path } : { type };
         }
@@ -404,40 +408,36 @@
     const scope = ui.viewScope;
     const settings = B.getSettings();
 
-    // 标题与面包屑（根目录隐藏「便签」大标题，直接把空间留给放大的横向胶囊与笔记）
-    const isRoot = scope.type === 'folder' && scope.path === '';
+    // 标题与面包屑（「全部」为唯一底板视图，始终保留大标题）
     const header = $('homeHeader');
     const breadcrumb = $('homeBreadcrumb');
-    if (isRoot) {
-      header.classList.add('hidden');
-      breadcrumb.classList.add('hidden');
+    header.classList.remove('hidden');
+    if (scope.type === 'folder' && scope.path) {
+      const parts = scope.path.split('/');
+      let acc = '';
+      const items = [`<button class="breadcrumb-item" data-bc="__all__">全部</button>`];
+      parts.forEach((p, i) => {
+        acc = acc ? `${acc}/${p}` : p;
+        const isLast = i === parts.length - 1;
+        items.push('<span>›</span>');
+        items.push(`<button class="breadcrumb-item ${isLast ? 'current' : ''}" data-bc="${escapeHtml(acc)}">${escapeHtml(p)}</button>`);
+      });
+      breadcrumb.innerHTML = items.join('');
+      breadcrumb.classList.remove('hidden');
+      breadcrumb.querySelectorAll('[data-bc]').forEach(btn => {
+        btn.addEventListener('click', () => {
+          const dest = btn.getAttribute('data-bc') || '';
+          ui.viewScope = dest === '__all__' ? { type: 'all' } : { type: 'folder', path: dest };
+          renderHome();
+        });
+      });
+      $('homeTitle').textContent = parts[parts.length - 1];
     } else {
-      header.classList.remove('hidden');
-      if (scope.type === 'folder' && scope.path) {
-        const parts = scope.path.split('/');
-        let acc = '';
-        const items = [`<button class="breadcrumb-item" data-bc="">根目录</button>`];
-        parts.forEach((p, i) => {
-          acc = acc ? `${acc}/${p}` : p;
-          const isLast = i === parts.length - 1;
-          items.push('<span>›</span>');
-          items.push(`<button class="breadcrumb-item ${isLast ? 'current' : ''}" data-bc="${escapeHtml(acc)}">${escapeHtml(p)}</button>`);
-        });
-        breadcrumb.innerHTML = items.join('');
-        breadcrumb.classList.remove('hidden');
-        breadcrumb.querySelectorAll('[data-bc]').forEach(btn => {
-          btn.addEventListener('click', () => {
-            ui.viewScope = { type: 'folder', path: btn.getAttribute('data-bc') || '' };
-            renderHome();
-          });
-        });
-        $('homeTitle').textContent = parts[parts.length - 1];
-      } else {
-        breadcrumb.classList.add('hidden');
-        if (scope.type === 'all') $('homeTitle').textContent = '全部';
-        else if (scope.type === 'private') $('homeTitle').textContent = '私密便签';
-        else if (scope.type === 'trash') $('homeTitle').textContent = '最近删除';
-      }
+      breadcrumb.classList.add('hidden');
+      if (scope.type === 'all') $('homeTitle').textContent = '全部';
+      else if (scope.type === 'folder') $('homeTitle').textContent = '默认';
+      else if (scope.type === 'private') $('homeTitle').textContent = '私密便签';
+      else if (scope.type === 'trash') $('homeTitle').textContent = '最近删除';
     }
 
     // 区域提示条（回收站 / 私密区）
@@ -459,7 +459,7 @@
     renderCapsules();
 
     // 子文件夹横滑大卡片区（根目录已由放大横向胶囊承载一级文件夹，避免重复；进入子文件夹后再展示下一级）
-    const subfolders = scope.type === 'folder' && !isRoot ? B.getDirectSubfolders(scope.path) : [];
+    const subfolders = scope.type === 'folder' && scope.path ? B.getDirectSubfolders(scope.path) : [];
     const subLabel = $('subfoldersLabel');
     const subGrid = $('subfoldersGrid');
     if (subfolders.length && !ui.batchMode) {
@@ -929,7 +929,7 @@
         onConfirm: () => {
           B.deleteFolder(folderPath);
           if (ui.viewScope.type === 'folder' && (ui.viewScope.path === folderPath || ui.viewScope.path.startsWith(folderPath + '/'))) {
-            ui.viewScope = { type: 'folder', path: '' };
+            ui.viewScope = { type: 'all' };
           }
           renderHome();
           renderManager();
@@ -1102,10 +1102,11 @@
     };
   }
 
-  // ===== 分组管理页（树形折叠/展开显示便签标题 + 管理模式 + 长按自由拖动排序/嵌套） =====
+  // ===== 分组页（仿 OPPO 图1/图2：三卡片布局 + 多选一键删夹/置顶/编辑/私密 + 长按 ≡ 拖拽调序嵌套） =====
   function openManager() {
     ui.managerEditMode = false;
     ui.managerSnapshot = null;
+    ui.managerSelectedFolders.clear();
     $('viewManager').classList.remove('hidden');
     renderManager();
   }
@@ -1113,31 +1114,54 @@
   function closeManager() {
     ui.managerEditMode = false;
     ui.managerSnapshot = null;
+    ui.managerSelectedFolders.clear();
     $('viewManager').classList.add('hidden');
   }
 
   function enterManagerEditMode() {
     ui.managerSnapshot = B.getSnapshot();
     ui.managerEditMode = true;
+    ui.managerSelectedFolders.clear();
     renderManager();
-  }
-
-  function cancelManagerEditMode() {
-    if (ui.managerSnapshot) {
-      B.restoreSnapshot(ui.managerSnapshot);
-      ui.managerSnapshot = null;
-      showToast('已取消分组调整');
-    }
-    ui.managerEditMode = false;
-    renderManager();
-    renderHome();
   }
 
   function finishManagerEditMode() {
     ui.managerSnapshot = null;
     ui.managerEditMode = false;
+    ui.managerSelectedFolders.clear();
     renderManager();
     renderHome();
+  }
+
+  function getValidSelectedFolders() {
+    const existing = new Set(B.getState().folders.map(f => f.path));
+    for (const p of [...ui.managerSelectedFolders]) {
+      if (!existing.has(p)) ui.managerSelectedFolders.delete(p);
+    }
+    return [...ui.managerSelectedFolders];
+  }
+
+  function updateManagerBottomBar() {
+    const selected = getValidSelectedFolders();
+    const count = selected.length;
+    const titleEl = $('managerSelectTitle');
+    if (titleEl) {
+      titleEl.textContent = count > 0 ? `已选择${count}项` : '选择分组';
+    }
+    const editBtn = $('btnMgrEdit');
+    const pinBtn = $('btnMgrPin');
+    const privBtn = $('btnMgrPrivate');
+    const delBtn = $('btnMgrDelete');
+    if (!editBtn || !pinBtn || !privBtn || !delBtn) return;
+
+    editBtn.disabled = count !== 1;
+    pinBtn.disabled = count === 0;
+    privBtn.disabled = count === 0;
+    delBtn.disabled = count === 0;
+
+    const allPinned = count > 0 && selected.every(p => B.isFolderPinned(p));
+    pinBtn.classList.toggle('active-pin', allPinned);
+    pinBtn.innerHTML = `${renderUiIcon(allPinned ? 'pinFill' : 'pin', 19)}<span>${allPinned ? '取消置顶' : '置顶'}</span>`;
   }
 
   function renderFolderTreeNodes(parentPath = '', depth = 0) {
@@ -1147,37 +1171,43 @@
       const meta = B.getFolderMeta(f.path);
       const children = B.getDirectSubfolders(f.path);
       const directNotes = B.getNotesForView({ type: 'folder', path: f.path });
-      const canExpand = children.length > 0 || directNotes.length > 0;
-      const expanded = ui.expandedFolders.has(f.path);
+      const canExpand = !ui.managerEditMode && (children.length > 0 || directNotes.length > 0);
+      const expanded = !ui.managerEditMode && ui.expandedFolders.has(f.path);
       const count = B.countNotesInFolder(f.path, true);
       const pinned = B.isFolderPinned(f.path);
+      const checked = ui.managerSelectedFolders.has(f.path);
+      const padLeft = 14 + depth * 18;
 
       html += `
-        <div class="group-row folder-tree-row" data-drag-path="${escapeHtml(f.path)}" style="padding-left:${10 + depth * 18}px">
-          <button class="tree-chevron ${canExpand ? '' : 'placeholder'}" data-toggle-expand="${escapeHtml(f.path)}" aria-label="展开或折叠">
-            ${renderUiIcon(expanded ? 'chevronDown' : 'chevronRight', 15)}
-          </button>
-          <button class="group-row-main" data-open-folder="${escapeHtml(f.path)}">
-            <span class="folder-icon-badge" style="width:30px;height:30px;border-radius:10px;background:${escapeHtml(meta.color)}">${renderFolderIcon(meta.icon, 16)}</span>
+        <div class="group-row folder-tree-row" data-drag-path="${escapeHtml(f.path)}" style="padding-left:${padLeft}px">
+          ${ui.managerEditMode ? `
+            <span class="drag-handle" data-drag-handle="${escapeHtml(f.path)}" aria-label="长按拖动排序">${renderUiIcon('gripLines', 18)}</span>
+          ` : ''}
+          <button class="group-row-main" data-row-action="${escapeHtml(f.path)}">
+            ${renderGroupBookIcon(meta.icon, meta.color, 22)}
             <span class="group-row-title">
               ${pinned ? `<span class="pin-mark">${renderUiIcon('pinFill', 12)}</span>` : ''}
               <span>${escapeHtml(B.getBaseName(f.path))}</span>
             </span>
           </button>
+          <span class="group-row-count">${count}</span>
           ${ui.managerEditMode ? `
-            <div class="folder-manage-actions">
-              <button class="mini-pill-btn ${pinned ? 'active' : ''}" data-pin-folder="${escapeHtml(f.path)}">${pinned ? '已置顶' : '置顶'}</button>
-              <button class="mini-pill-btn" data-edit-folder="${escapeHtml(f.path)}">编辑</button>
-              <button class="mini-pill-btn" data-move-folder="${escapeHtml(f.path)}">移动</button>
-            </div>
+            <span class="folder-check-box ${checked ? 'checked' : ''}" data-check-box="${escapeHtml(f.path)}" aria-hidden="true">${checked ? renderUiIcon('check', 13) : ''}</span>
           ` : `
-            <span class="group-row-count">${count}</span>
-            <span class="tree-chevron">${renderUiIcon('chevronRight', 15)}</span>
+            ${children.length > 0 ? `
+              <button class="folder-row-expand-btn" data-toggle-expand="${escapeHtml(f.path)}" aria-label="展开或折叠子分组">
+                ${renderUiIcon(expanded ? 'chevronDown' : 'chevronRight', 15)}
+              </button>
+            ` : `
+              <span class="tree-chevron">${renderUiIcon('chevronRight', 15)}</span>
+            `}
           `}
         </div>
       `;
 
-      if (canExpand && expanded) {
+      if (ui.managerEditMode && children.length > 0) {
+        html += renderFolderTreeNodes(f.path, depth + 1);
+      } else if (canExpand && expanded) {
         if (children.length > 0) {
           html += renderFolderTreeNodes(f.path, depth + 1);
         }
@@ -1185,7 +1215,7 @@
           const isNP = B.isNotePinned(note);
           const noteTitle = note.title || (note.filename || '').replace(/\.md$/i, '') || '无标题';
           html += `
-            <button class="tree-note-row" data-tree-note-id="${escapeHtml(note.id)}" style="padding-left:${44 + depth * 18}px">
+            <button class="tree-note-row" data-tree-note-id="${escapeHtml(note.id)}" style="padding-left:${46 + depth * 18}px">
               <span style="color:var(--text-muted);display:inline-flex;flex-shrink:0">${renderUiIcon('fileText', 14)}</span>
               ${isNP ? `<span class="pin-mark">${renderUiIcon('pinFill', 11)}</span>` : ''}
               <span class="tree-note-title">${escapeHtml(noteTitle)}</span>
@@ -1212,9 +1242,11 @@
       }
     };
 
-    const rows = container.querySelectorAll('.folder-tree-row');
-    rows.forEach(row => {
-      const srcPath = row.getAttribute('data-drag-path');
+    const handles = container.querySelectorAll('[data-drag-handle]');
+    handles.forEach(handle => {
+      const row = handle.closest('.folder-tree-row');
+      if (!row) return;
+      const srcPath = handle.getAttribute('data-drag-handle');
       let timer = null;
       let startX = 0;
       let startY = 0;
@@ -1232,7 +1264,7 @@
         ghost.className = 'drag-ghost';
         ghost.style.top = `${clientY - 24}px`;
         ghost.innerHTML = `
-          <span class="folder-icon-badge" style="width:28px;height:28px;border-radius:9px;background:${escapeHtml(meta.color)}">${renderFolderIcon(meta.icon, 15)}</span>
+          ${renderGroupBookIcon(meta.icon, meta.color, 22)}
           <strong style="font-size:14.5px;flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${escapeHtml(B.getBaseName(srcPath))}</strong>
           <span style="font-size:11.5px;color:var(--accent)">拖动排序 / 嵌套</span>
         `;
@@ -1245,12 +1277,12 @@
         if (navigator.vibrate) try { navigator.vibrate(20); } catch (_) {}
 
         dragState = { srcPath, ghost, dropTarget: null, pointerId };
-        try { row.setPointerCapture(pointerId); } catch (_) {}
+        try { handle.setPointerCapture(pointerId); } catch (_) {}
       };
 
       const onMove = e => {
         if (!dragState) {
-          if (timer && Math.hypot(e.clientX - startX, e.clientY - startY) > 8) {
+          if (timer && Math.hypot(e.clientX - startX, e.clientY - startY) > 10) {
             cancelTimer();
           }
           return;
@@ -1258,7 +1290,6 @@
         if (e.cancelable) e.preventDefault();
         dragState.ghost.style.top = `${Math.max(12, Math.min(window.innerHeight - 60, e.clientY - 24))}px`;
 
-        // 清理旧高亮
         container.querySelectorAll('.folder-tree-row').forEach(el => {
           el.classList.remove('drop-before', 'drop-after', 'drop-into', 'drop-invalid');
         });
@@ -1266,7 +1297,6 @@
         rootZone.classList.remove('hover');
         dragState.dropTarget = null;
 
-        // 命中顶层根目录放置区
         if (!rootZone.classList.contains('hidden')) {
           const rRect = rootZone.getBoundingClientRect();
           if (e.clientY >= rRect.top - 4 && e.clientY <= rRect.bottom + 4) {
@@ -1276,10 +1306,9 @@
           }
         }
 
-        // 命中目标文件夹行
-        for (const el of container.querySelectorAll('.folder-tree-row')) {
+        for (const el of container.querySelectorAll('.folder-tree-row[data-drag-path]')) {
           const tPath = el.getAttribute('data-drag-path');
-          if (tPath === dragState.srcPath) continue;
+          if (!tPath || tPath === dragState.srcPath) continue;
           const rect = el.getBoundingClientRect();
           if (e.clientY >= rect.top && e.clientY <= rect.bottom) {
             const invalid = tPath.startsWith(dragState.srcPath + '/');
@@ -1333,41 +1362,73 @@
         renderHome();
       };
 
-      row.addEventListener('pointerdown', e => {
-        if (e.target.closest('button.tree-chevron, .folder-manage-actions')) return;
+      handle.addEventListener('pointerdown', e => {
         if (e.button !== undefined && e.button !== 0) return;
+        e.stopPropagation();
         startX = e.clientX;
         startY = e.clientY;
         const pid = e.pointerId;
         timer = setTimeout(() => {
           row.dataset.dragged = '1';
           startDrag(startX, startY, pid);
-        }, 350);
+        }, 200);
       });
-      row.addEventListener('pointermove', onMove);
-      row.addEventListener('pointerup', onEnd);
-      row.addEventListener('pointercancel', onEnd);
-      row.addEventListener('contextmenu', e => {
-        if (dragState) e.preventDefault();
-      });
+      handle.addEventListener('pointermove', onMove);
+      handle.addEventListener('pointerup', onEnd);
+      handle.addEventListener('pointercancel', onEnd);
+      handle.addEventListener('contextmenu', e => e.preventDefault());
     });
   }
 
   function renderManager() {
+    const editing = ui.managerEditMode;
     $('countAllNotes').textContent = B.countAllNormalNotes();
-    $('countRootNotes').textContent = B.countNotesInFolder('', false);
     $('countTrash').textContent = B.countTrashNotes();
-    $('countPrivateLabel').textContent = ui.privateUnlocked ? `${B.countPrivateNotes()}篇` : '已锁定';
-    $('managerEditHint').classList.toggle('hidden', !ui.managerEditMode);
-    $('btnManagerManage').classList.toggle('hidden', ui.managerEditMode);
-    $('btnManagerCancel').classList.toggle('hidden', !ui.managerEditMode);
-    $('btnManagerDone').classList.toggle('hidden', !ui.managerEditMode);
+    if ($('privLockMini')) {
+      $('privLockMini').innerHTML = renderUiIcon(ui.privateUnlocked ? 'unlock' : 'lock', 14);
+    }
+
+    // 顶栏与底部悬浮栏切换
+    $('managerTopNormal').classList.toggle('hidden', editing);
+    $('managerTopEdit').classList.toggle('hidden', !editing);
+    $('managerBottomBar').classList.toggle('hidden', !editing);
+    $('btnManagerScan').classList.toggle('hidden', editing);
+    $('managerScroll').classList.toggle('editing', editing);
+
+    // 系统项在管理态灰显不可选
+    $('btnGoAllNotes').classList.toggle('sys-disabled', editing);
+    $('btnGoPrivate').classList.toggle('sys-disabled', editing);
+    $('btnGoTrash').classList.toggle('sys-disabled', editing);
+    $('chevAllNotes').classList.toggle('hidden', editing);
+    $('chevPrivate').classList.toggle('hidden', editing);
+    $('chevTrash').classList.toggle('hidden', editing);
+    document.querySelectorAll('#viewManager [data-sys-check]').forEach(el => {
+      el.classList.toggle('hidden', !editing);
+    });
+
+    const defaultRowHtml = `
+      <div class="group-row ${editing ? 'sys-disabled' : ''}" id="btnGoRootNotes" role="button" tabindex="0">
+        ${editing ? `<span class="drag-handle-spacer" aria-hidden="true"></span>` : ''}
+        <span class="group-row-main">
+          ${renderGroupBookIcon('notebook', '#F5A623', 22)}
+          <span class="group-row-title">默认</span>
+        </span>
+        <span class="group-row-count">${B.countNotesInFolder('', false)}</span>
+        ${editing ? `<span class="folder-check-box disabled" aria-hidden="true"></span>` : `<span class="tree-chevron">${renderUiIcon('chevronRight', 15)}</span>`}
+      </div>
+    `;
 
     const treeContainer = $('managerFolderTree');
-    const html = renderFolderTreeNodes('', 0);
-    treeContainer.innerHTML =
-      html ||
-      `<div class="group-row" style="justify-content:center;color:var(--text-muted);font-size:13px">暂无自定义分组，点右上角 + 新建</div>`;
+    treeContainer.innerHTML = defaultRowHtml + renderFolderTreeNodes('', 0);
+
+    const rootBtn = $('btnGoRootNotes');
+    if (rootBtn && !editing) {
+      rootBtn.onclick = () => {
+        ui.viewScope = { type: 'folder', path: '' };
+        closeManager();
+        renderHome();
+      };
+    }
 
     treeContainer.querySelectorAll('[data-toggle-expand]').forEach(btn => {
       btn.onclick = e => {
@@ -1378,54 +1439,28 @@
         renderManager();
       };
     });
-    treeContainer.querySelectorAll('[data-open-folder]').forEach(btn => {
-      btn.onclick = () => {
-        const row = btn.closest('.folder-tree-row');
-        if (row && row.dataset.dragged === '1') {
+
+    treeContainer.querySelectorAll('.folder-tree-row').forEach(row => {
+      const p = row.getAttribute('data-drag-path');
+      if (!p) return;
+      row.onclick = e => {
+        if (e.target.closest('[data-toggle-expand], [data-drag-handle]')) return;
+        if (row.dataset.dragged === '1') {
           row.dataset.dragged = '0';
           return;
         }
-        const p = btn.getAttribute('data-open-folder');
-        ui.viewScope = { type: 'folder', path: p };
-        closeManager();
-        renderHome();
+        if (ui.managerEditMode) {
+          if (ui.managerSelectedFolders.has(p)) ui.managerSelectedFolders.delete(p);
+          else ui.managerSelectedFolders.add(p);
+          renderManager();
+        } else {
+          ui.viewScope = { type: 'folder', path: p };
+          closeManager();
+          renderHome();
+        }
       };
     });
-    treeContainer.querySelectorAll('[data-pin-folder]').forEach(btn => {
-      btn.onclick = e => {
-        e.stopPropagation();
-        const p = btn.getAttribute('data-pin-folder');
-        const next = !B.isFolderPinned(p);
-        B.setFolderPinned(p, next);
-        renderManager();
-        renderHome();
-        showToast(next ? '已置顶文件夹' : '已取消置顶');
-      };
-    });
-    treeContainer.querySelectorAll('[data-edit-folder]').forEach(btn => {
-      btn.onclick = e => {
-        e.stopPropagation();
-        openNotebookModal({ editPath: btn.getAttribute('data-edit-folder') });
-      };
-    });
-    treeContainer.querySelectorAll('[data-move-folder]').forEach(btn => {
-      btn.onclick = e => {
-        e.stopPropagation();
-        const src = btn.getAttribute('data-move-folder');
-        openFolderPicker({
-          title: `移动「${B.getBaseName(src)}」到…`,
-          selectedPath: B.getParentPath(src),
-          excludeSubtree: src,
-          onPick: dest => {
-            const res = B.moveFolder(src, dest);
-            if (!res.ok) showToast(res.reason);
-            else showToast('已移动文件夹');
-            renderManager();
-            renderHome();
-          }
-        });
-      };
-    });
+
     treeContainer.querySelectorAll('[data-tree-note-id]').forEach(btn => {
       const noteId = btn.getAttribute('data-tree-note-id');
       bindLongPress(
@@ -1438,7 +1473,10 @@
       );
     });
 
-    bindFolderDragAndDrop(treeContainer);
+    if (editing) {
+      bindFolderDragAndDrop(treeContainer);
+      updateManagerBottomBar();
+    }
   }
 
   // ===== 极简纯文本编辑页 =====
@@ -3931,7 +3969,7 @@
   function lockPrivateZone(silent = false) {
     ui.privateUnlocked = false;
     if (ui.viewScope.type === 'private') {
-      ui.viewScope = { type: 'folder', path: '' };
+      ui.viewScope = { type: 'all' };
       renderHome();
     }
     if (!silent) showToast('私密便签已锁定');
@@ -4588,15 +4626,78 @@
     $('btnCloseManager').onclick = closeManager;
     $('btnManagerAddFolder').onclick = () => openNotebookModal({ defaultParent: '' });
     $('btnManagerManage').onclick = enterManagerEditMode;
-    $('btnManagerCancel').onclick = cancelManagerEditMode;
     $('btnManagerDone').onclick = finishManagerEditMode;
+    $('btnMgrEdit').onclick = () => {
+      const sel = getValidSelectedFolders();
+      if (sel.length !== 1) return;
+      openNotebookModal({ editPath: sel[0] });
+    };
+    $('btnMgrPin').onclick = () => {
+      const sel = getValidSelectedFolders();
+      if (!sel.length) return;
+      const allPinned = sel.every(p => B.isFolderPinned(p));
+      sel.forEach(p => B.setFolderPinned(p, !allPinned));
+      renderManager();
+      renderHome();
+      showToast(allPinned ? `已取消置顶 ${sel.length} 个分组` : `已置顶 ${sel.length} 个分组`);
+    };
+    $('btnMgrPrivate').onclick = () => {
+      const sel = getValidSelectedFolders();
+      if (!sel.length) return;
+      const total = sel.reduce((sum, p) => sum + B.countNotesInFolder(p, true), 0);
+      if (!total) {
+        showToast('所选分组内暂无可移入私密区的便签');
+        return;
+      }
+      const doMove = () => {
+        openConfirmDialog({
+          title: '设为私密便签',
+          message: `将所选 ${sel.length} 个分组中的 ${total} 篇便签移入「私密便签」？`,
+          confirmText: '移入私密区',
+          onConfirm: () => {
+            const res = B.moveFoldersNotesToPrivate(sel);
+            ui.managerSelectedFolders.clear();
+            renderManager();
+            renderHome();
+            showToast(`已将 ${res.movedNotes} 篇便签移入私密区`);
+          }
+        });
+      };
+      if (ui.privateUnlocked) {
+        doMove();
+      } else if (!B.hasPattern()) {
+        openPatternModal({ mode: 'setup', onSuccess: () => { ui.privateUnlocked = true; doMove(); } });
+      } else {
+        openPatternModal({ mode: 'unlock', onSuccess: () => { ui.privateUnlocked = true; doMove(); } });
+      }
+    };
+    $('btnMgrDelete').onclick = () => {
+      const sel = getValidSelectedFolders();
+      if (!sel.length) return;
+      const total = sel.reduce((sum, p) => sum + B.countNotesInFolder(p, true), 0);
+      openConfirmDialog({
+        title: `删除已选 ${sel.length} 个分组`,
+        message: total > 0
+          ? `删除后这 ${sel.length} 个分组及其子分组将被移除，内部 ${total} 篇便签将安全移入「最近删除」（保留 30 天可恢复）。`
+          : `确定删除这 ${sel.length} 个空分组吗？`,
+        confirmText: '删除',
+        danger: true,
+        onConfirm: () => {
+          const res = B.deleteFolders(sel);
+          if (ui.viewScope.type === 'folder' && sel.some(p => ui.viewScope.path === p || ui.viewScope.path.startsWith(p + '/'))) {
+            ui.viewScope = { type: 'all' };
+          }
+          ui.managerSelectedFolders.clear();
+          renderManager();
+          renderHome();
+          showToast(res.trashedNotes > 0
+            ? `已删除 ${res.deletedFolders} 个分组，${res.trashedNotes} 篇便签已移入最近删除`
+            : `已删除 ${res.deletedFolders} 个分组`);
+        }
+      });
+    };
     $('btnGoAllNotes').onclick = () => {
       ui.viewScope = { type: 'all' };
-      closeManager();
-      renderHome();
-    };
-    $('btnGoRootNotes').onclick = () => {
-      ui.viewScope = { type: 'folder', path: '' };
       closeManager();
       renderHome();
     };
@@ -4947,6 +5048,21 @@
     if ($('btnSettingsWatchFolder')) {
       $('btnSettingsWatchFolder').onclick = openWatchFolderManagerModal;
     }
+    if ($('btnRescanRoot')) {
+      $('btnRescanRoot').onclick = async () => {
+        try {
+          const hyd = await B.rescanRootDirectoryAsync({ appVersionCode: APP_VERSION_CODE });
+          handleRootScanResult(hyd, { showCleanToast: true });
+          applyTheme();
+          applyEditorFontSizes();
+          renderHome();
+          renderManager();
+          updateSettingsUi();
+        } catch (err) {
+          showToast('扫描失败：' + (err && err.message ? err.message : '请重试'));
+        }
+      };
+    }
     $('btnCopyRootPath').onclick = () => copyTextToClipboard(B.getSettings().rootPath, '根目录路径已复制');
     $('btnRequestStoragePerm').onclick = async () => {
       try {
@@ -5011,7 +5127,7 @@
         danger: true,
         onConfirm: () => {
           B.resetDemo();
-          ui.viewScope = { type: 'folder', path: '' };
+          ui.viewScope = { type: 'all' };
           ui.privateUnlocked = false;
           applyTheme();
           applyEditorFontSizes();
@@ -5131,6 +5247,19 @@
           ui.lastAutoWatchSyncAt = now;
           runWatchFolderSync({ silent: true });
         }
+        if (B.hasNative('LocalMdFile') && !ui.activeNote && now - (ui.lastRootRescanAt || 0) > 5000) {
+          ui.lastRootRescanAt = now;
+          B.rescanRootDirectoryAsync({ appVersionCode: APP_VERSION_CODE })
+            .then(hyd => {
+              if (hyd && (hyd.permissionLostWarning || hyd.migratedFromPrivateCount > 0 || hyd.addedCount > 0 || hyd.justUpdated)) {
+                renderHome();
+                if (!$('viewManager').classList.contains('hidden')) renderManager();
+                updateSettingsUi();
+                handleRootScanResult(hyd);
+              }
+            })
+            .catch(() => {});
+        }
       }
     });
     window.addEventListener('pagehide', () => {
@@ -5157,8 +5286,7 @@
     if (!$('viewSettings').classList.contains('hidden')) return true;
     if (!$('viewManager').classList.contains('hidden')) return true;
     if (ui.batchMode) return true;
-    if (ui.viewScope.type === 'folder' && ui.viewScope.path) return true;
-    if (ui.viewScope.type !== 'folder') return true;
+    if (ui.viewScope.type !== 'all') return true;
     return false;
   }
 
@@ -5193,7 +5321,7 @@
     }
     if (!$('viewManager').classList.contains('hidden')) {
       if (ui.managerEditMode) {
-        cancelManagerEditMode();
+        finishManagerEditMode();
       } else {
         closeManager();
       }
@@ -5205,12 +5333,13 @@
       return true;
     }
     if (ui.viewScope.type === 'folder' && ui.viewScope.path) {
-      ui.viewScope = { type: 'folder', path: B.getParentPath(ui.viewScope.path) };
+      const parent = B.getParentPath(ui.viewScope.path);
+      ui.viewScope = parent ? { type: 'folder', path: parent } : { type: 'all' };
       renderHome();
       return true;
     }
-    if (ui.viewScope.type !== 'folder') {
-      ui.viewScope = { type: 'folder', path: '' };
+    if (ui.viewScope.type !== 'all') {
+      ui.viewScope = { type: 'all' };
       renderHome();
       return true;
     }
@@ -5887,6 +6016,36 @@
     }
   }
 
+  function handleRootScanResult(hyd, { showCleanToast = false } = {}) {
+    if (!hyd) return;
+    if (hyd.permissionLostWarning) {
+      openConfirmDialog({
+        title: '需要恢复文件访问权限',
+        message: '检测到「所有文件访问权限」未开启，为防止覆盖你在 Documents/MarkdownNotes/ 中的原有笔记，已暂停初始化。点击前往重新授权即可找回全部笔记。',
+        confirmText: '去恢复权限',
+        onConfirm: () => {
+          B.requestStoragePermission().catch(() => {});
+        }
+      });
+      return;
+    }
+    if (hyd.migratedFromPrivateCount > 0) {
+      showToast(`已自动从旧存储目录找回并合并 ${hyd.migratedFromPrivateCount} 篇笔记`, 3200);
+      return;
+    }
+    if (hyd.justUpdated) {
+      showToast(`已更新至 v${APP_VERSION}，自动扫描根目录完成（共 ${hyd.noteCount || 0} 篇）`, 2800);
+      return;
+    }
+    if (hyd.addedCount > 0) {
+      showToast(`扫描根目录发现并补录 ${hyd.addedCount} 篇新笔记`, 2600);
+      return;
+    }
+    if (showCleanToast) {
+      showToast(`扫描完成，当前共 ${hyd.noteCount || 0} 篇笔记、${hyd.folderCount || 0} 个分组`, 2200);
+    }
+  }
+
   async function bootstrap() {
     B.init();
     applyTheme();
@@ -5909,12 +6068,14 @@
           handleIncomingExternalFile(payload);
         });
       }
-      const hyd = await B.hydrateNative();
+      const hyd = await B.hydrateNative({ appVersionCode: APP_VERSION_CODE });
+      ui.lastRootRescanAt = Date.now();
       if (hyd && hyd.native) {
         applyTheme();
         applyEditorFontSizes();
         renderHome();
         updateSettingsUi();
+        handleRootScanResult(hyd);
       }
       // 处理冷启动传入的外部 .mdpack / .md 文件
       try {

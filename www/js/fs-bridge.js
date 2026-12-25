@@ -4,6 +4,8 @@
 
   const STORAGE_KEY = 'mdnotes_vfs_v1';
   const HISTORY_STORAGE_KEY = 'mdnotes_history_v1';
+  const HAD_PUBLIC_ROOT_KEY = 'mdnotes_had_public_root_v1';
+  const LAST_APP_VERSION_CODE_KEY = 'mdnotes_last_app_version_code_v1';
   const HISTORY_MAX_PER_NOTE = 5;
   const TRASH_TTL_MS = 30 * 24 * 60 * 60 * 1000;
 
@@ -299,10 +301,23 @@
       .some(seg => seg.startsWith('.'));
   }
 
-  async function hydrateNative() {
+  async function hydrateNative(opts = {}) {
     const p = nativePlugin('LocalMdFile');
     if (!p) return { native: false };
     try {
+      const prevNoteKeys = new Set(
+        (state && Array.isArray(state.notes) ? state.notes : [])
+          .map(n => getDiskRelPath(n.zone || 'normal', n.folderPath || '', n.filename))
+      );
+      let hadPublic = false;
+      let prevCode = 0;
+      try {
+        hadPublic = localStorage.getItem(HAD_PUBLIC_ROOT_KEY) === '1';
+        prevCode = Number(localStorage.getItem(LAST_APP_VERSION_CODE_KEY) || 0);
+      } catch (_) {}
+      const curCode = Number(opts.appVersionCode || 0);
+      const justUpdated = prevCode > 0 && curCode > 0 && prevCode !== curCode;
+
       const res = await p.loadAllFromDisk();
       if (!res || !res.ok) return { native: true, granted: false };
 
@@ -313,7 +328,27 @@
 
       const diskFolders = Array.isArray(res.folders) ? res.folders : [];
       const diskNotes = Array.isArray(res.notes) ? res.notes : [];
+      const migratedFromPrivateCount = Number(res.migratedFromPrivateCount || 0);
 
+      // 权限丢失防覆盖保护：曾用公共目录、当前无权限且私有目录为空时，严禁写入示例数据覆盖
+      if (!res.granted && hadPublic && !diskFolders.length && !diskNotes.length && !diskMeta) {
+        const cachedNormal = state && Array.isArray(state.notes)
+          ? state.notes.filter(n => n.zone === 'normal').length
+          : 0;
+        return {
+          native: true,
+          granted: false,
+          permissionLostWarning: true,
+          rootPath: res.rootPath || '',
+          justUpdated,
+          addedCount: 0,
+          migratedFromPrivateCount: 0,
+          noteCount: cachedNormal,
+          folderCount: state && Array.isArray(state.folders) ? state.folders.length : 0
+        };
+      }
+
+      let addedCount = 0;
       if (!diskFolders.length && !diskNotes.length && !diskMeta) {
         // 首次安装打开真机 APP：将欢迎示例写入真实 .md 文件，方便立即体验
         const seed = global.MdData.createSeedState();
@@ -331,6 +366,12 @@
         syncMetaToDisk();
         overlayNoteTimesFromMeta();
       } else {
+        if (prevNoteKeys.size > 0) {
+          diskNotes.forEach(n => {
+            const key = getDiskRelPath(n.zone || 'normal', n.folderPath || '', n.filename);
+            if (!prevNoteKeys.has(key)) addedCount++;
+          });
+        }
         state = {
           folders: diskFolders,
           notes: diskNotes,
@@ -348,6 +389,17 @@
           mockExternalFiles: [],
           mockPhoneTree: { '': { folders: [], files: [] } }
         };
+        state.meta.folderMeta = state.meta.folderMeta || {};
+        state.meta.folderOrder = Array.isArray(state.meta.folderOrder) ? state.meta.folderOrder : [];
+        diskFolders.forEach(f => {
+          if (!f || !f.path) return;
+          if (!state.meta.folderMeta[f.path]) {
+            state.meta.folderMeta[f.path] = { color: '#F5A623', icon: 'notebook' };
+          }
+          if (!state.meta.folderOrder.includes(f.path)) {
+            state.meta.folderOrder.push(f.path);
+          }
+        });
         state.meta.settings = Object.assign(
           {
             theme: 'dark',
@@ -367,12 +419,52 @@
         overlayNoteTimesFromMeta();
         persist();
       }
+      try {
+        if (res.granted && (diskNotes.length > 0 || diskFolders.length > 0)) {
+          localStorage.setItem(HAD_PUBLIC_ROOT_KEY, '1');
+        }
+        if (curCode > 0) {
+          localStorage.setItem(LAST_APP_VERSION_CODE_KEY, String(curCode));
+        }
+      } catch (_) {}
       cleanupExpiredTrash();
-      return { native: true, granted: !!res.granted, rootPath: res.rootPath };
+      return {
+        native: true,
+        granted: !!res.granted,
+        rootPath: res.rootPath,
+        justUpdated,
+        addedCount,
+        migratedFromPrivateCount,
+        noteCount: state.notes.filter(n => n.zone === 'normal').length,
+        folderCount: state.folders.length
+      };
     } catch (err) {
       console.warn('[MdBridge] hydrateNative failed:', err);
       return { native: true, granted: false };
     }
+  }
+
+  async function rescanRootDirectoryAsync(opts = {}) {
+    const p = nativePlugin('LocalMdFile');
+    if (p) {
+      return await hydrateNative(Object.assign({ reason: 'rescan' }, opts));
+    }
+    const curCode = Number(opts.appVersionCode || 0);
+    let prevCode = 0;
+    try {
+      prevCode = Number(localStorage.getItem(LAST_APP_VERSION_CODE_KEY) || 0);
+      if (curCode > 0) localStorage.setItem(LAST_APP_VERSION_CODE_KEY, String(curCode));
+    } catch (_) {}
+    const justUpdated = prevCode > 0 && curCode > 0 && prevCode !== curCode;
+    return {
+      native: false,
+      granted: true,
+      justUpdated,
+      addedCount: 0,
+      migratedFromPrivateCount: 0,
+      noteCount: countAllNormalNotes(),
+      folderCount: state && Array.isArray(state.folders) ? state.folders.length : 0
+    };
   }
 
   async function checkStoragePermission() {
@@ -1171,6 +1263,41 @@
     syncMetaToDisk();
   }
 
+  // 批量删除多个文件夹（剔除被父路径覆盖的子路径，内部笔记安全移入最近删除）
+  function deleteFolders(folderPaths) {
+    const unique = [...new Set((folderPaths || []).filter(Boolean))].sort((a, b) => a.length - b.length);
+    const roots = [];
+    unique.forEach(fp => {
+      if (!roots.some(r => fp === r || fp.startsWith(r + '/'))) roots.push(fp);
+    });
+    let trashedNotes = 0;
+    roots.forEach(fp => {
+      trashedNotes += state.notes.filter(
+        n => n.zone === 'normal' && (n.folderPath === fp || n.folderPath.startsWith(fp + '/'))
+      ).length;
+      deleteFolder(fp);
+    });
+    return { deletedFolders: roots.length, trashedNotes };
+  }
+
+  // 将所选分组（含子分组）下的普通笔记移入私密便签区
+  function moveFoldersNotesToPrivate(folderPaths) {
+    const targets = [...new Set((folderPaths || []).filter(Boolean))];
+    if (!targets.length) return { movedNotes: 0 };
+    const matched = state.notes.filter(
+      n => n.zone === 'normal' && targets.some(fp => n.folderPath === fp || n.folderPath.startsWith(fp + '/'))
+    );
+    const seen = new Set();
+    let movedNotes = 0;
+    matched.forEach(n => {
+      if (seen.has(n.id)) return;
+      seen.add(n.id);
+      moveNoteToPrivate(n.id);
+      movedNotes++;
+    });
+    return { movedNotes };
+  }
+
   // 搜索（支持 global/all、folder、private；默认屏蔽私密区与回收站）
   function searchNotes(query, scope = 'global', folderPath = null) {
     const q = (query || '').trim().toLowerCase();
@@ -1756,6 +1883,7 @@
   global.MdBridge = {
     init,
     hydrateNative,
+    rescanRootDirectoryAsync,
     checkStoragePermission,
     requestStoragePermission,
     resetDemo,
@@ -1796,6 +1924,8 @@
     moveFolder,
     reorderFolder,
     deleteFolder,
+    deleteFolders,
+    moveFoldersNotesToPrivate,
     searchNotes,
     hasPattern,
     setPattern,

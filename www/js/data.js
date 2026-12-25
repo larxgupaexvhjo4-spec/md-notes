@@ -91,7 +91,11 @@
     outline: '<path d="M4 6h16M8 12h12M12 18h8"/><circle cx="5" cy="12" r="1" fill="currentColor" stroke="none"/><circle cx="8" cy="18" r="1" fill="currentColor" stroke="none"/>',
     arrowUp: '<path d="M18 15l-6-6-6 6"/>',
     arrowDown: '<path d="M6 9l6 6 6-6"/>',
-    replace: '<path d="M4 7h11M12 4l3 3-3 3M20 17H9M12 14l-3 3 3 3"/>'
+    replace: '<path d="M4 7h11M12 4l3 3-3 3M20 17H9M12 14l-3 3 3 3"/>',
+    layers: '<path d="M12 3.5L3 8l9 4.5L21 8l-9-4.5z" fill="currentColor" stroke="none"/><path d="M3 12.2l9 4.5 9-4.5" stroke-width="2"/><path d="M3 16.4l9 4.5 9-4.5" stroke-width="2"/>',
+    notebookPlus: '<rect x="5" y="3" width="14" height="18" rx="2.5"/><path d="M12 9v6M9 12h6"/>',
+    listCheck: '<path d="M4 6.5l1.6 1.6 2.8-2.8M11 7h9M4 12l1.6 1.6 2.8-2.8M11 12h9M4 17.5l1.6 1.6 2.8-2.8M11 17.5h9"/>',
+    gripLines: '<path d="M4 7h16M4 12h16M4 17h16" stroke-width="1.8"/>'
   };
 
   function getColorHex(colorIdOrHex) {
@@ -109,6 +113,18 @@
   function renderUiIcon(name, size = 20) {
     const body = UI_ICONS[name] || UI_ICONS.allNotes;
     return `<svg viewBox="0 0 24 24" width="${size}" height="${size}" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${body}</svg>`;
+  }
+
+  function renderGroupBookIcon(iconId, colorHex, size = 22) {
+    const bg = colorHex || '#F5A623';
+    if (!iconId || iconId === 'notebook') {
+      return `<svg viewBox="0 0 24 24" width="${size}" height="${size}" aria-hidden="true" style="display:block;flex-shrink:0">
+        <rect x="3.5" y="2.5" width="17" height="19" rx="3.2" fill="${bg}"/>
+        <path d="M3.5 17.8h17v1.1a2.6 2.6 0 0 1-2.6 2.6H6.1a2.6 2.6 0 0 1-2.6-2.6v-1.1z" fill="rgba(0,0,0,0.22)"/>
+        <rect x="5.6" y="18.2" width="12.8" height="2" rx="1" fill="#F2F2F7" opacity="0.92"/>
+      </svg>`;
+    }
+    return `<span class="group-custom-icon-box" style="width:${size}px;height:${size}px;background:${bg};color:#FFFFFF">${renderFolderIcon(iconId, Math.round(size * 0.64))}</span>`;
   }
 
   // 生成初始演示数据（仅浏览器预览且 localStorage 为空时注入）
@@ -357,6 +373,7 @@
     getColorHex,
     renderFolderIcon,
     renderUiIcon,
+    renderGroupBookIcon,
     createSeedState
   };
 })(window);
