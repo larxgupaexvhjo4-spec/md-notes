@@ -218,7 +218,14 @@
           bodyFontSize: 16,
           biometricEnabled: true,
           patternHash: null,
-          rootPath: 'Documents/MarkdownNotes/'
+          rootPath: 'Documents/MarkdownNotes/',
+          watchFolder: {
+            path: '',
+            targetFolder: '',
+            autoOnLaunch: true,
+            lastSyncAt: 0,
+            lastImported: 0
+          }
         }
       },
       // 模拟外部扫描候选文件（Step 2 会切到 Android 真实目录扫描）
@@ -315,7 +322,7 @@
           ]
         },
         'ObsidianVault': {
-          folders: [],
+          folders: ['英语'],
           files: [
             {
               id: 'pt_ob_1',
@@ -324,6 +331,19 @@
               sizeBytes: 1650,
               updatedAt: now - 5 * day,
               content: '## 1. 做得好的三件事\n- \n\n## 2. 需要调整的习惯\n- \n\n## 3. 下季度聚焦\n- '
+            }
+          ]
+        },
+        'ObsidianVault/英语': {
+          folders: [],
+          files: [
+            {
+              id: 'pt_ob_en_1',
+              filename: '核心词汇.md',
+              sourceDir: 'ObsidianVault/英语/',
+              sizeBytes: 980,
+              updatedAt: now - 2 * day,
+              content: '# 英语核心词汇\n\n- **leverage**：杠杆、撬动\n- **iterate**：迭代优化\n- **clarity**：清晰度'
             }
           ]
         }

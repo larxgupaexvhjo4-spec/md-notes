@@ -257,6 +257,48 @@
     p.deleteFile({ relPath }).catch(err => console.warn('[MdBridge] deleteFile failed:', err));
   }
 
+  const DEFAULT_WATCH_FOLDER = {
+    path: '',
+    targetFolder: '',
+    autoOnLaunch: true,
+    lastSyncAt: 0,
+    lastImported: 0
+  };
+  const PROTECTED_MOCK_ROOTS = new Set([
+    'download',
+    'downloads',
+    'documents',
+    'dcim',
+    'pictures',
+    'music',
+    'movies',
+    'android'
+  ]);
+  let watchSyncInFlight = false;
+
+  function normalizeWatchFolder(wf) {
+    const src = wf && typeof wf === 'object' ? wf : {};
+    return {
+      path: String(src.path || '').replace(/\\/g, '/').replace(/^\/+|\/+$/g, ''),
+      targetFolder: String(src.targetFolder || '').replace(/\\/g, '/').replace(/^\/+|\/+$/g, ''),
+      autoOnLaunch: src.autoOnLaunch !== false,
+      lastSyncAt: Number(src.lastSyncAt || 0),
+      lastImported: Number(src.lastImported || 0)
+    };
+  }
+
+  function isMarkdownFileName(name) {
+    return /\.(md|markdown)$/i.test(String(name || ''));
+  }
+
+  function hasHiddenSegment(relPath) {
+    return String(relPath || '')
+      .replace(/\\/g, '/')
+      .split('/')
+      .filter(Boolean)
+      .some(seg => seg.startsWith('.'));
+  }
+
   async function hydrateNative() {
     const p = nativePlugin('LocalMdFile');
     if (!p) return { native: false };
@@ -315,10 +357,12 @@
             bodyFontSize: 16,
             biometricEnabled: true,
             patternHash: null,
-            rootPath: res.rootPath || 'Documents/MarkdownNotes/'
+            rootPath: res.rootPath || 'Documents/MarkdownNotes/',
+            watchFolder: Object.assign({}, DEFAULT_WATCH_FOLDER)
           },
           state.meta.settings || {}
         );
+        state.meta.settings.watchFolder = normalizeWatchFolder(state.meta.settings.watchFolder);
         state.meta.settings.rootPath = res.rootPath || state.meta.settings.rootPath;
         overlayNoteTimesFromMeta();
         persist();
@@ -528,6 +572,9 @@
         if (!state.meta.folderMeta[cur]) {
           state.meta.folderMeta[cur] = { color: '#F5A623', icon: 'notebook' };
         }
+        if (Array.isArray(state.meta.folderOrder) && !state.meta.folderOrder.includes(cur)) {
+          state.meta.folderOrder.push(cur);
+        }
       }
     }
   }
@@ -582,10 +629,12 @@
         bodyFontSize: 16,
         biometricEnabled: true,
         patternHash: null,
-        rootPath: 'Documents/MarkdownNotes/'
+        rootPath: 'Documents/MarkdownNotes/',
+        watchFolder: Object.assign({}, DEFAULT_WATCH_FOLDER)
       },
       state.meta.settings || {}
     );
+    state.meta.settings.watchFolder = normalizeWatchFolder(state.meta.settings.watchFolder);
     state.mockExternalFiles = Array.isArray(state.mockExternalFiles) ? state.mockExternalFiles : [];
     if (!state.mockPhoneTree) {
       state.mockPhoneTree = global.MdData.createSeedState().mockPhoneTree;
@@ -1293,6 +1342,320 @@
     return sourceDir !== null ? importFromPhoneDir(sourceDir, ids, targetFolderPath) : importMockExternalFiles(ids, targetFolderPath);
   }
 
+  function getWatchFolder() {
+    return normalizeWatchFolder(state && state.meta && state.meta.settings && state.meta.settings.watchFolder);
+  }
+
+  function setWatchFolder(patch) {
+    const next = normalizeWatchFolder(Object.assign({}, getWatchFolder(), patch || {}));
+    updateSettings({ watchFolder: next });
+    return next;
+  }
+
+  function clearWatchFolder() {
+    const next = Object.assign({}, DEFAULT_WATCH_FOLDER);
+    updateSettings({ watchFolder: next });
+    return next;
+  }
+
+  function collectFolderChainPaths(folderPath) {
+    if (!folderPath) return [];
+    const parts = String(folderPath).split('/').filter(Boolean);
+    const out = [];
+    let cur = '';
+    for (const part of parts) {
+      cur = cur ? `${cur}/${part}` : part;
+      out.push(cur);
+    }
+    return out;
+  }
+
+  function importExternalFolderMock(cleanSrc, targetFolderPath = '', opts = {}) {
+    const tree = state.mockPhoneTree || {};
+    if (!tree[cleanSrc]) {
+      return {
+        ok: true,
+        missing: true,
+        movedCount: 0,
+        folderCount: 0,
+        newFolderCount: 0,
+        folders: [],
+        rootGroupPath: '',
+        deletedSourceRoot: false,
+        keptNonMdCount: 0,
+        sourceRelPath: cleanSrc
+      };
+    }
+
+    const cleanTarget = String(targetFolderPath || '').replace(/\\/g, '/').replace(/^\/+|\/+$/g, '');
+    const srcName = getBaseName(cleanSrc);
+    const baseGroupPath = cleanTarget ? `${cleanTarget}/${srcName}` : srcName;
+    const existingFolders = new Set(state.folders.map(f => f.path));
+    const touchedFolders = new Set();
+    const createdNewFolders = new Set();
+    const removedFileNames = new Set();
+    let movedCount = 0;
+
+    const recordFolder = fp => {
+      collectFolderChainPaths(fp).forEach(seg => {
+        touchedFolders.add(seg);
+        if (!existingFolders.has(seg)) createdNewFolders.add(seg);
+      });
+      ensureFolderChain(fp);
+    };
+
+    const walk = (dirPath, subRel, depth) => {
+      if (depth > 10) return 0;
+      const node = tree[dirPath];
+      if (!node) return 0;
+      let moved = 0;
+
+      const subNames = [...(node.folders || [])];
+      const keepSubNames = [];
+      subNames.forEach(subName => {
+        if (!subName || subName.startsWith('.')) {
+          keepSubNames.push(subName);
+          return;
+        }
+        const childPath = `${dirPath}/${subName}`;
+        const nextSub = subRel ? `${subRel}/${subName}` : subName;
+        const childMoved = walk(childPath, nextSub, depth + 1);
+        moved += childMoved;
+        const childNode = tree[childPath];
+        const childEmpty = childNode && !(childNode.files || []).length && !(childNode.folders || []).length;
+        if (childMoved > 0 && childEmpty && !PROTECTED_MOCK_ROOTS.has(childPath.toLowerCase())) {
+          delete tree[childPath];
+        } else {
+          keepSubNames.push(subName);
+        }
+      });
+      node.folders = keepSubNames;
+
+      const keepFiles = [];
+      (node.files || []).forEach(item => {
+        if (!item || !isMarkdownFileName(item.filename) || String(item.filename).startsWith('.')) {
+          keepFiles.push(item);
+          return;
+        }
+        const noteFolderPath = subRel ? `${baseGroupPath}/${subRel}` : baseGroupPath;
+        recordFolder(noteFolderPath);
+        const title = String(item.filename).replace(/\.(md|markdown)$/i, '').trim() || makeUntitledName();
+        const uniqueName = resolveUniqueFileName(noteFolderPath, 'normal', title, null);
+        const created = {
+          id: 'n_fdir_' + Date.now() + '_' + Math.random().toString(36).slice(2, 6),
+          folderPath: noteFolderPath,
+          title: uniqueName.replace(/\.(md|markdown)$/i, ''),
+          filename: uniqueName,
+          content: item.content || '',
+          createdAt: item.updatedAt || Date.now(),
+          updatedAt: Date.now(),
+          zone: 'normal'
+        };
+        state.notes.push(created);
+        rememberNoteTimes(created);
+        removedFileNames.add(dirPath + '/' + item.filename);
+        moved++;
+      });
+      node.files = keepFiles;
+      movedCount += moved;
+      return moved;
+    };
+
+    const totalMoved = walk(cleanSrc, '', 0);
+    if (removedFileNames.size) {
+      state.mockExternalFiles = (state.mockExternalFiles || []).filter(f => {
+        const sd = String(f.sourceDir || '').replace(/\/+$/, '');
+        return !removedFileNames.has(sd + '/' + f.filename);
+      });
+    }
+
+    let deletedSourceRoot = false;
+    const srcNode = tree[cleanSrc];
+    const srcEmpty = srcNode && !(srcNode.files || []).length && !(srcNode.folders || []).length;
+    if (!opts.keepRootDir && totalMoved > 0 && srcEmpty && !PROTECTED_MOCK_ROOTS.has(cleanSrc.toLowerCase())) {
+      delete tree[cleanSrc];
+      const parentPath = getParentPath(cleanSrc);
+      const parentNode = tree[parentPath];
+      if (parentNode && Array.isArray(parentNode.folders)) {
+        parentNode.folders = parentNode.folders.filter(n => n !== srcName);
+      }
+      deletedSourceRoot = true;
+    }
+
+    if (totalMoved > 0) {
+      persist();
+      syncMetaToDisk();
+    }
+
+    return {
+      ok: true,
+      missing: false,
+      movedCount: totalMoved,
+      folderCount: touchedFolders.size,
+      newFolderCount: createdNewFolders.size,
+      folders: [...touchedFolders],
+      rootGroupPath: totalMoved > 0 ? baseGroupPath : '',
+      deletedSourceRoot,
+      keptNonMdCount: 0,
+      sourceRelPath: cleanSrc
+    };
+  }
+
+  async function importExternalFolderAsync(sourceRelPath, targetFolderPath = '', opts = {}) {
+    const cleanSrc = String(sourceRelPath || '').replace(/\\/g, '/').replace(/^\/+|\/+$/g, '');
+    if (!cleanSrc) {
+      throw new Error('请选择具体的外部文件夹');
+    }
+    const cleanTarget = String(targetFolderPath || '').replace(/\\/g, '/').replace(/^\/+|\/+$/g, '');
+    const p = nativePlugin('LocalMdFile');
+    if (p) {
+      const existingFolders = new Set(state.folders.map(f => f.path));
+      const res = await p.moveExternalFolder({
+        sourceRelPath: cleanSrc,
+        targetFolderPath: cleanTarget,
+        keepRootDir: !!opts.keepRootDir
+      });
+      if (!res || !res.ok) {
+        throw new Error((res && res.error) || '整夹移入失败');
+      }
+      if (res.missing) {
+        return {
+          ok: true,
+          missing: true,
+          movedCount: 0,
+          folderCount: 0,
+          newFolderCount: 0,
+          folders: [],
+          rootGroupPath: '',
+          deletedSourceRoot: false,
+          keptNonMdCount: 0,
+          sourceRelPath: cleanSrc
+        };
+      }
+      const folders = Array.isArray(res.folders) ? res.folders : [];
+      const touched = new Set();
+      const createdNew = new Set();
+      const track = fp => {
+        collectFolderChainPaths(fp).forEach(seg => {
+          touched.add(seg);
+          if (!existingFolders.has(seg)) createdNew.add(seg);
+        });
+        ensureFolderChain(fp);
+      };
+      folders.forEach(track);
+      const imported = Array.isArray(res.imported) ? res.imported : [];
+      imported.forEach(item => {
+        const fp = item.folderPath || res.rootGroupPath || cleanTarget;
+        track(fp);
+        const created = {
+          id: 'n_fdir_' + Date.now() + '_' + Math.random().toString(36).slice(2, 6),
+          folderPath: fp,
+          title: item.title,
+          filename: item.filename,
+          content: item.content || '',
+          createdAt: item.updatedAt || Date.now(),
+          updatedAt: item.updatedAt || Date.now(),
+          zone: 'normal'
+        };
+        state.notes.push(created);
+        rememberNoteTimes(created);
+      });
+      if (imported.length) {
+        persist();
+        syncMetaToDisk();
+      }
+      return {
+        ok: true,
+        missing: false,
+        movedCount: Number(res.movedCount || imported.length),
+        folderCount: touched.size,
+        newFolderCount: createdNew.size,
+        folders: [...touched],
+        rootGroupPath: res.rootGroupPath || '',
+        deletedSourceRoot: !!res.deletedSourceRoot,
+        keptNonMdCount: Number(res.keptNonMdCount || 0),
+        sourceRelPath: cleanSrc
+      };
+    }
+    return importExternalFolderMock(cleanSrc, cleanTarget, opts);
+  }
+
+  async function syncWatchFolderAsync() {
+    const wf = getWatchFolder();
+    if (!wf.path) return { ok: true, skipped: true, movedCount: 0, folderCount: 0, newFolderCount: 0 };
+    if (watchSyncInFlight) return { ok: true, busy: true, movedCount: 0, folderCount: 0, newFolderCount: 0 };
+    watchSyncInFlight = true;
+    try {
+      const res = await importExternalFolderAsync(wf.path, wf.targetFolder || '', { keepRootDir: true });
+      const now = Date.now();
+      setWatchFolder({
+        lastSyncAt: now,
+        lastImported: res && !res.missing ? Number(res.movedCount || 0) : 0
+      });
+      return res;
+    } finally {
+      watchSyncInFlight = false;
+    }
+  }
+
+  function importRawMdTreeEntries(entries, targetFolderPath = '') {
+    const cleanTarget = String(targetFolderPath || '').replace(/\\/g, '/').replace(/^\/+|\/+$/g, '');
+    const existingFolders = new Set(state.folders.map(f => f.path));
+    const touchedFolders = new Set();
+    const createdNewFolders = new Set();
+    let movedCount = 0;
+    let rootGroupPath = '';
+
+    (entries || []).forEach(entry => {
+      if (!entry) return;
+      const relRaw = String(entry.relativePath || entry.name || '').replace(/\\/g, '/').replace(/^\/+/, '');
+      if (!relRaw || hasHiddenSegment(relRaw)) return;
+      const parts = relRaw.split('/').filter(Boolean);
+      const fileName = parts[parts.length - 1] || '';
+      if (!isMarkdownFileName(fileName)) return;
+
+      const relDir = parts.slice(0, -1).join('/');
+      if (!rootGroupPath && parts.length > 1) {
+        rootGroupPath = cleanTarget ? `${cleanTarget}/${parts[0]}` : parts[0];
+      }
+      const noteFolderPath = relDir ? (cleanTarget ? `${cleanTarget}/${relDir}` : relDir) : cleanTarget;
+      collectFolderChainPaths(noteFolderPath).forEach(seg => {
+        touchedFolders.add(seg);
+        if (!existingFolders.has(seg)) createdNewFolders.add(seg);
+      });
+      ensureFolderChain(noteFolderPath);
+
+      const title = fileName.replace(/\.(md|markdown)$/i, '').trim() || makeUntitledName();
+      const uniqueName = resolveUniqueFileName(noteFolderPath, 'normal', title, null);
+      const created = {
+        id: 'n_raw_' + Date.now() + '_' + Math.random().toString(36).slice(2, 6),
+        folderPath: noteFolderPath,
+        title: uniqueName.replace(/\.(md|markdown)$/i, ''),
+        filename: uniqueName,
+        content: entry.content || '',
+        createdAt: Date.now(),
+        updatedAt: Date.now(),
+        zone: 'normal'
+      };
+      state.notes.push(created);
+      rememberNoteTimes(created);
+      syncWriteNoteToDisk(created, null);
+      movedCount++;
+    });
+
+    if (movedCount > 0) {
+      persist();
+      syncMetaToDisk();
+    }
+    return {
+      movedCount,
+      folderCount: touchedFolders.size,
+      newFolderCount: createdNewFolders.size,
+      folders: [...touchedFolders],
+      rootGroupPath
+    };
+  }
+
   function importRawMdFileObjects(fileEntries, targetFolderPath) {
     ensureFolderChain(targetFolderPath);
     fileEntries.forEach(entry => {
@@ -1443,6 +1806,12 @@
     importFromPhoneDir,
     importMockExternalFiles,
     importExternalFilesAsync,
+    importExternalFolderAsync,
+    getWatchFolder,
+    setWatchFolder,
+    clearWatchFolder,
+    syncWatchFolderAsync,
+    importRawMdTreeEntries,
     importRawMdFileObjects,
     importSingleExternalMd,
     mergeNotes,

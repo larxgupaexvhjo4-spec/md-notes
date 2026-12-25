@@ -1,18 +1,20 @@
 {
-  "version": "1.7.0",
-  "versionCode": 8,
-  "publishedAt": "2026-12-25T05:30:00.000Z",
+  "version": "1.8.0",
+  "versionCode": 9,
+  "publishedAt": "2026-12-25T11:52:00.000Z",
   "forceUpdate": false,
   "notes": [
-    "图片分享按阅读视图排版，超长笔记分页",
-    "分享时尽量把微信放在最前，微信已安装时补上微信，企业微信保留在微信后面"
+    "扫描外部 .md 新增「整夹移入」：在自由浏览目录中可一键将本机文件夹（含多层子文件夹）移入笔记，自动按目录树创建/合并对应多层分组",
+    "安全移动语义：仅移动 .md/.markdown，非 .md 文件原样保留防误删；空源目录自动清理，受保护系统目录永不删除；同名 .md 自动追加 (1) 防覆盖",
+    "新增「常驻自动导入文件夹」（扫描弹窗与设置页双入口）：绑定后打开应用或切回前台自动静默移入新增 .md 并同步分组，支持立即同步、暂停/开启自动与解绑",
+    "修复扫描弹窗切换「导入至」目标分组时丢失当前浏览目录的问题，网页版「打开本机文件夹」同步支持按目录树建分组"
   ],
-  "apkUrl": "https://github.com/larxgupaexvhjo4-spec/md-notes/releases/download/v1.7.0/MdNotes-v1.7.0.apk",
+  "apkUrl": "https://github.com/larxgupaexvhjo4-spec/md-notes/releases/download/v1.8.0/MdNotes-v1.8.0.apk",
   "apkUrls": [
-    "https://hk.gh-proxy.org/https://github.com/larxgupaexvhjo4-spec/md-notes/releases/download/v1.7.0/MdNotes-v1.7.0.apk",
-    "https://gh-proxy.org/https://github.com/larxgupaexvhjo4-spec/md-notes/releases/download/v1.7.0/MdNotes-v1.7.0.apk",
-    "https://gh-proxy.com/https://github.com/larxgupaexvhjo4-spec/md-notes/releases/download/v1.7.0/MdNotes-v1.7.0.apk",
-    "https://ghproxy.net/https://github.com/larxgupaexvhjo4-spec/md-notes/releases/download/v1.7.0/MdNotes-v1.7.0.apk",
-    "https://github.com/larxgupaexvhjo4-spec/md-notes/releases/download/v1.7.0/MdNotes-v1.7.0.apk"
+    "https://hk.gh-proxy.org/https://github.com/larxgupaexvhjo4-spec/md-notes/releases/download/v1.8.0/MdNotes-v1.8.0.apk",
+    "https://gh-proxy.org/https://github.com/larxgupaexvhjo4-spec/md-notes/releases/download/v1.8.0/MdNotes-v1.8.0.apk",
+    "https://gh-proxy.com/https://github.com/larxgupaexvhjo4-spec/md-notes/releases/download/v1.8.0/MdNotes-v1.8.0.apk",
+    "https://ghproxy.net/https://github.com/larxgupaexvhjo4-spec/md-notes/releases/download/v1.8.0/MdNotes-v1.8.0.apk",
+    "https://github.com/larxgupaexvhjo4-spec/md-notes/releases/download/v1.8.0/MdNotes-v1.8.0.apk"
   ]
 }

@@ -1313,6 +1313,7 @@ mark.hl {
   border-bottom: 1px solid var(--border);
   width: 100%;
   text-align: left;
+  white-space: normal;
 }
 
 .settings-row:first-child {
@@ -1341,7 +1342,9 @@ mark.hl {
 .settings-row-label span {
   font-size: 12px;
   color: var(--text-muted);
-  word-break: break-all;
+  word-break: break-word;
+  white-space: normal;
+  line-height: 1.4;
 }
 
 .segmented {
@@ -2801,4 +2804,191 @@ input[type="range"] {
 
 html[data-theme="light"] .hr-style-preview.wavy i {
   background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='18' height='10' viewBox='0 0 18 10'%3E%3Cpath d='M0 5 Q 4.5 0 9 5 T 18 5' fill='none' stroke='%231C1C1E' stroke-width='1.4'/%3E%3C/svg%3E");
+}
+
+/* ===== v1.8.0 整夹移入与常驻导入目录 ===== */
+.watch-folder-card {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px 12px;
+  border-radius: 12px;
+  background: var(--bg);
+  border: 1px solid var(--border);
+}
+
+.watch-folder-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.watch-folder-title {
+  font-size: 12.5px;
+  font-weight: 700;
+  color: var(--text-primary);
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.watch-status-badge {
+  font-size: 11px;
+  font-weight: 600;
+  padding: 2px 7px;
+  border-radius: 99px;
+  white-space: nowrap;
+  flex-shrink: 0;
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+.watch-status-badge.paused {
+  background: var(--surface);
+  color: var(--text-muted);
+  border: 1px solid var(--border);
+}
+
+.watch-folder-meta {
+  font-size: 11.5px;
+  color: var(--text-muted);
+  line-height: 1.4;
+  word-break: break-all;
+}
+
+.watch-card-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: nowrap;
+}
+
+.watch-card-actions .mini-pill-btn {
+  white-space: nowrap;
+  flex-shrink: 0;
+  height: 28px;
+  padding: 0 10px;
+}
+
+.dir-current-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 8px 10px;
+  border-radius: 12px;
+  background: var(--accent-soft);
+  border: 1px solid rgba(245, 166, 35, 0.35);
+}
+
+.dir-current-info {
+  flex: 1;
+  min-width: 0;
+}
+
+.dir-current-name {
+  font-size: 12.5px;
+  font-weight: 700;
+  color: var(--text-primary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.dir-current-sub {
+  font-size: 11px;
+  color: var(--text-muted);
+  margin-top: 1px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.dir-current-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.dir-folder-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 10px;
+  border-radius: 12px;
+  background: var(--bg);
+  border: 1px solid var(--border);
+  width: 100%;
+}
+
+.dir-folder-main {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex: 1;
+  flex-shrink: 1;
+  min-width: 0;
+  text-align: left;
+  color: var(--text-primary);
+  padding: 2px 0;
+  white-space: normal;
+  overflow: hidden;
+}
+
+.dir-folder-main:active {
+  opacity: 0.72;
+}
+
+.dir-folder-import-btn {
+  height: 30px;
+  padding: 0 10px;
+  border-radius: 99px;
+  font-size: 12px;
+  font-weight: 600;
+  color: #1A1200;
+  background: var(--accent);
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.dir-folder-import-btn:disabled {
+  background: var(--surface);
+  color: var(--text-muted);
+  border: 1px solid var(--border);
+  opacity: 0.65;
+}
+
+.dir-compact-btn {
+  height: 30px;
+  padding: 0 10px;
+  border-radius: 99px;
+  font-size: 12px;
+  font-weight: 600;
+  white-space: nowrap;
+  flex-shrink: 0;
+  border: 1px solid var(--border);
+  background: var(--surface);
+  color: var(--text-primary);
+}
+
+.dir-compact-btn.primary {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: #1A1200;
+}
+
+.dir-compact-btn:disabled {
+  opacity: 0.45;
+}
+
+.watch-hint-line {
+  font-size: 11.5px;
+  color: var(--text-muted);
+  padding: 6px 10px;
+  border-radius: 10px;
+  background: var(--bg);
+  border: 1px dashed var(--border);
 }

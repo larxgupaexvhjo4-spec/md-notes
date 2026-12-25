@@ -212,6 +212,7 @@
     $('btnCloseSettings').innerHTML = renderUiIcon('back', 20);
     $('chevPattern').innerHTML = renderUiIcon('chevronRight', 16);
     $('chevScan').innerHTML = renderUiIcon('chevronRight', 16);
+    if ($('chevWatchFolder')) $('chevWatchFolder').innerHTML = renderUiIcon('chevronRight', 16);
     $('chevExport').innerHTML = renderUiIcon('chevronRight', 16);
     $('chevImport').innerHTML = renderUiIcon('chevronRight', 16);
     $('chevUpdate').innerHTML = renderUiIcon('chevronRight', 16);
@@ -3936,15 +3937,133 @@
     if (!silent) showToast('私密便签已锁定');
   }
 
-  // ===== 扫描外部 .md 导入弹窗（支持自由浏览手机目录 + 桌面真实目录 + 快捷范围扫描） =====
-  function openScannerModal() {
+  // ===== 扫描外部 .md 导入弹窗（整夹移入自动建多层分组 + 常驻自动导入文件夹 + 自由浏览） =====
+  function formatFolderMoveToast(res, fallbackName) {
+    const label = res.rootGroupPath ? B.getBaseName(res.rootGroupPath) : (fallbackName || '目标文件夹');
+    if (res.newFolderCount > 0) {
+      return `已移入「${label}」共 ${res.movedCount} 篇 .md，自动创建 ${res.newFolderCount} 个分组`;
+    }
+    return `已移入 ${res.movedCount} 篇 .md，同步至分组「${label}」`;
+  }
+
+  async function runWatchFolderSync({ silent = false } = {}) {
+    const wf = B.getWatchFolder();
+    if (!wf.path) {
+      if (!silent) showToast('请先设定常驻导入文件夹');
+      return null;
+    }
+    try {
+      const res = await B.syncWatchFolderAsync();
+      if (!res || res.skipped || res.busy) return res;
+      if (res.missing) {
+        if (!silent) showToast('常驻目录不存在，请重新选择');
+        updateSettingsUi();
+        return res;
+      }
+      if (res.movedCount > 0) {
+        renderHome();
+        renderManager();
+        updateSettingsUi();
+        showToast(`常驻目录已移入 ${res.movedCount} 篇 .md（同步 ${res.folderCount} 个分组）`);
+      } else if (!silent) {
+        updateSettingsUi();
+        showToast('常驻目录暂无新的 .md 文件');
+      }
+      return res;
+    } catch (err) {
+      if (!silent) showToast('同步失败：' + (err && err.message ? err.message : '权限不足'));
+      return null;
+    }
+  }
+
+  function openWatchFolderManagerModal() {
+    const wf = B.getWatchFolder();
+    if (!wf.path) {
+      openScannerModal();
+      setTimeout(() => showToast('进入目标文件夹后点「设为常驻」', 2400), 120);
+      return;
+    }
+    const lastSyncText = wf.lastSyncAt ? formatShortDate(wf.lastSyncAt) : '尚未同步';
+    const targetName = wf.targetFolder ? B.getBaseName(wf.targetFolder) : '默认（根目录）';
+    showModal(
+      `<div class="sheet">
+        <div class="sheet-handle"></div>
+        <div class="sheet-header">
+          <h3 class="sheet-title">常驻自动导入文件夹</h3>
+          <button class="pill-action-btn" id="wfmClose">关闭</button>
+        </div>
+        <div class="watch-folder-card">
+          <div class="watch-folder-head">
+            <span class="watch-folder-title">${escapeHtml(wf.path)}</span>
+            <span class="watch-status-badge ${wf.autoOnLaunch ? '' : 'paused'}">${wf.autoOnLaunch ? '自动同步中' : '已暂停'}</span>
+          </div>
+          <div class="watch-folder-meta">目标分组：${escapeHtml(targetName)} · 上次同步：${escapeHtml(lastSyncText)}</div>
+          <div class="watch-card-actions">
+            <button class="mini-pill-btn active" id="wfmSyncNow">立即同步</button>
+            <button class="mini-pill-btn" id="wfmToggleAuto">${wf.autoOnLaunch ? '暂停自动' : '开启自动'}</button>
+            <button class="mini-pill-btn" id="wfmTarget">改目标</button>
+          </div>
+        </div>
+        <div class="action-list">
+          <button class="action-item" id="wfmChangeDir">
+            <span>更换常驻文件夹</span>
+            <span class="tree-chevron">${renderUiIcon('chevronRight', 15)}</span>
+          </button>
+          <button class="action-item danger" id="wfmUnbind">
+            <span>取消绑定（保留已导入笔记）</span>
+          </button>
+        </div>
+      </div>`
+    );
+
+    $('wfmClose').onclick = closeModal;
+    $('wfmSyncNow').onclick = async () => {
+      await runWatchFolderSync({ silent: false });
+      openWatchFolderManagerModal();
+    };
+    $('wfmToggleAuto').onclick = () => {
+      const next = !B.getWatchFolder().autoOnLaunch;
+      B.setWatchFolder({ autoOnLaunch: next });
+      updateSettingsUi();
+      showToast(next ? '已开启打开应用自动同步' : '已暂停自动同步（仍可手动同步）');
+      openWatchFolderManagerModal();
+    };
+    $('wfmTarget').onclick = () => {
+      openFolderPicker({
+        title: '选择常驻导入目标分组',
+        selectedPath: B.getWatchFolder().targetFolder || '',
+        onPick: path => {
+          B.setWatchFolder({ targetFolder: path });
+          updateSettingsUi();
+          showToast(`目标分组已设为「${B.getBaseName(path)}」`);
+          openWatchFolderManagerModal();
+        }
+      });
+    };
+    $('wfmChangeDir').onclick = () => {
+      openScannerModal({
+        initialDir: wf.path,
+        initialTargetFolder: wf.targetFolder || ''
+      });
+    };
+    $('wfmUnbind').onclick = () => {
+      B.clearWatchFolder();
+      updateSettingsUi();
+      closeModal();
+      showToast('已取消绑定常驻导入文件夹');
+    };
+  }
+
+  function openScannerModal(opts = {}) {
     let tab = 'browse'; // 'browse' | 'quick'
-    let currentDir = '';
+    let currentDir = typeof opts.initialDir === 'string' ? opts.initialDir : '';
     let dirData = { path: '', folders: [], files: [] };
     let selectedScopes = new Set(['Download/', 'Documents/']);
     let results = [];
     let checkedIds = new Set();
-    let targetFolder = ui.viewScope.type === 'folder' ? ui.viewScope.path : '';
+    let targetFolder = typeof opts.initialTargetFolder === 'string'
+      ? opts.initialTargetFolder
+      : (ui.viewScope.type === 'folder' ? ui.viewScope.path : '');
 
     showModal(
       `<div class="sheet">
@@ -3959,7 +4078,9 @@
         </div>
 
         <div id="scBrowsePane" style="display:flex;flex-direction:column;gap:8px">
+          <div id="scWatchCard"></div>
           <div class="dir-breadcrumb" id="scDirCrumb"></div>
+          <div id="scCurrentDirBar" class="hidden"></div>
           <div class="scan-list" id="scDirList"></div>
           <div style="display:flex;gap:8px;flex-wrap:wrap">
             <button class="pill-action-btn" id="scOpenLocalDir">${renderUiIcon('folderOpen', 15)}&nbsp;打开本机文件夹</button>
@@ -3997,6 +4118,99 @@
       $('scTargetBtn').textContent = `导入至：${B.getBaseName(targetFolder)}`;
     };
 
+    const renderWatchCard = () => {
+      const box = $('scWatchCard');
+      if (!box) return;
+      const wf = B.getWatchFolder();
+      if (!wf.path) {
+        box.innerHTML = `<div class="watch-hint-line">提示：点文件夹右侧「整夹移入」自动建分组；进入文件夹可「设为常驻」自动同步</div>`;
+        return;
+      }
+      box.innerHTML = `
+        <div class="watch-folder-card">
+          <div class="watch-folder-head">
+            <span class="watch-folder-title">常驻：${escapeHtml(wf.path)}</span>
+            <span class="watch-status-badge ${wf.autoOnLaunch ? '' : 'paused'}">${wf.autoOnLaunch ? '自动同步中' : '已暂停'}</span>
+          </div>
+          <div class="watch-folder-meta">目标分组：${escapeHtml(B.getBaseName(wf.targetFolder || ''))}${wf.lastSyncAt ? ` · 上次 ${formatShortDate(wf.lastSyncAt)}` : ''}</div>
+          <div class="watch-card-actions">
+            <button class="mini-pill-btn active" id="scWatchSync">立即同步</button>
+            <button class="mini-pill-btn" id="scWatchToggle">${wf.autoOnLaunch ? '暂停自动' : '开启自动'}</button>
+            <button class="mini-pill-btn" id="scWatchUnbind">解绑</button>
+          </div>
+        </div>`;
+      $('scWatchSync').onclick = async () => {
+        await runWatchFolderSync({ silent: false });
+        renderWatchCard();
+        loadDir(currentDir);
+      };
+      $('scWatchToggle').onclick = () => {
+        const next = !B.getWatchFolder().autoOnLaunch;
+        B.setWatchFolder({ autoOnLaunch: next });
+        updateSettingsUi();
+        renderWatchCard();
+        showToast(next ? '已开启打开应用自动同步' : '已暂停自动同步');
+      };
+      $('scWatchUnbind').onclick = () => {
+        B.clearWatchFolder();
+        updateSettingsUi();
+        renderWatchCard();
+        showToast('已取消绑定常驻文件夹');
+      };
+    };
+
+    const renderCurrentDirBar = () => {
+      const bar = $('scCurrentDirBar');
+      if (!bar) return;
+      if (!currentDir) {
+        bar.classList.add('hidden');
+        bar.innerHTML = '';
+        return;
+      }
+      const curMdCount = (dirData.files || []).length + (dirData.folders || []).reduce((s, f) => s + (f.fileCount || 0), 0);
+      const isWatched = B.getWatchFolder().path === currentDir;
+      bar.className = 'dir-current-bar';
+      bar.innerHTML = `
+        <div class="dir-current-info">
+          <div class="dir-current-name">${escapeHtml(B.getBaseName(currentDir))}</div>
+          <div class="dir-current-sub">含 ${curMdCount} 个 .md（保留多层结构）</div>
+        </div>
+        <div class="dir-current-actions">
+          <button class="dir-compact-btn primary" id="scMoveCurrentDir" ${curMdCount === 0 ? 'disabled' : ''}>整夹移入</button>
+          <button class="dir-compact-btn" id="scBindCurrentDir">${isWatched ? '已设常驻' : '设为常驻'}</button>
+        </div>`;
+      $('scMoveCurrentDir').onclick = async () => {
+        try {
+          const res = await B.importExternalFolderAsync(currentDir, targetFolder, { keepRootDir: false });
+          if (res.missing || !res.movedCount) {
+            showToast('该文件夹内暂无可导入的 .md 文件');
+            return;
+          }
+          closeModal();
+          renderHome();
+          renderManager();
+          updateSettingsUi();
+          showToast(formatFolderMoveToast(res, B.getBaseName(currentDir)), 2800);
+        } catch (err) {
+          showToast('整夹移入失败：' + (err && err.message ? err.message : '权限不足'));
+        }
+      };
+      $('scBindCurrentDir').onclick = async () => {
+        B.setWatchFolder({ path: currentDir, targetFolder, autoOnLaunch: true });
+        const res = await B.syncWatchFolderAsync();
+        renderWatchCard();
+        renderHome();
+        renderManager();
+        updateSettingsUi();
+        await loadDir(currentDir);
+        if (res && res.movedCount > 0) {
+          showToast(`已设为常驻并移入 ${res.movedCount} 篇 .md（自动同步 ${res.folderCount} 个分组）`, 2800);
+        } else {
+          showToast(`已将「${B.getBaseName(currentDir)}」设为常驻自动导入目录`, 2400);
+        }
+      };
+    };
+
     const loadDir = async path => {
       currentDir = path;
       checkedIds.clear();
@@ -4015,6 +4229,7 @@
       crumb.querySelectorAll('[data-go-dir]').forEach(b => {
         b.onclick = () => loadDir(b.getAttribute('data-go-dir') || '');
       });
+      renderCurrentDirBar();
       renderDirList();
     };
 
@@ -4022,15 +4237,19 @@
       const listEl = $('scDirList');
       const rows = [];
       (dirData.folders || []).forEach(f => {
+        const cnt = Number(f.fileCount || 0);
         rows.push(
-          `<button class="dir-folder-item" data-enter-dir="${escapeHtml(f.path)}">
-            <span style="color:var(--accent);display:inline-flex;flex-shrink:0">${renderUiIcon('folderOpen', 18)}</span>
-            <div class="scan-item-info">
-              <div class="scan-item-name">${escapeHtml(f.name)}</div>
-              <div class="scan-item-path">文件夹 · 内含 ${f.fileCount || 0} 个 .md</div>
-            </div>
-            <span class="tree-chevron">${renderUiIcon('chevronRight', 15)}</span>
-          </button>`
+          `<div class="dir-folder-row">
+            <button class="dir-folder-main" data-enter-dir="${escapeHtml(f.path)}">
+              <span style="color:var(--accent);display:inline-flex;flex-shrink:0">${renderUiIcon('folderOpen', 18)}</span>
+              <div class="scan-item-info">
+                <div class="scan-item-name">${escapeHtml(f.name)}</div>
+                <div class="scan-item-path">文件夹 · 内含 ${cnt} 个 .md</div>
+              </div>
+              <span class="tree-chevron">${renderUiIcon('chevronRight', 14)}</span>
+            </button>
+            <button class="dir-folder-import-btn" data-import-dir="${escapeHtml(f.path)}" ${cnt === 0 ? 'disabled' : ''}>整夹移入</button>
+          </div>`
         );
       });
       (dirData.files || []).forEach(f => {
@@ -4048,6 +4267,26 @@
       listEl.innerHTML = rows.join('') || `<p style="font-size:13px;color:var(--text-muted);text-align:center;margin:16px 0">此文件夹暂无可导入的 .md 文件</p>`;
       listEl.querySelectorAll('[data-enter-dir]').forEach(btn => {
         btn.onclick = () => loadDir(btn.getAttribute('data-enter-dir'));
+      });
+      listEl.querySelectorAll('[data-import-dir]').forEach(btn => {
+        btn.onclick = async e => {
+          e.stopPropagation();
+          const srcPath = btn.getAttribute('data-import-dir');
+          try {
+            const res = await B.importExternalFolderAsync(srcPath, targetFolder, { keepRootDir: false });
+            if (res.missing || !res.movedCount) {
+              showToast('该文件夹内暂无可导入的 .md 文件');
+              return;
+            }
+            closeModal();
+            renderHome();
+            renderManager();
+            updateSettingsUi();
+            showToast(formatFolderMoveToast(res, B.getBaseName(srcPath)), 2800);
+          } catch (err) {
+            showToast('整夹移入失败：' + (err && err.message ? err.message : '权限不足'));
+          }
+        };
       });
       listEl.querySelectorAll('[data-dir-fid]').forEach(btn => {
         btn.onclick = () => {
@@ -4137,12 +4376,12 @@
     };
 
     $('scTargetBtn').onclick = () => {
+      const savedDir = currentDir;
       openFolderPicker({
         title: '选择导入目标文件夹',
         selectedPath: targetFolder,
         onPick: path => {
-          targetFolder = path;
-          openScannerModal();
+          openScannerModal({ initialDir: savedDir, initialTargetFolder: path });
           setTimeout(() => showToast(`目标文件夹已设为「${B.getBaseName(path)}」`), 80);
         }
       });
@@ -4173,7 +4412,8 @@
     };
 
     $('scClose').onclick = closeModal;
-    loadDir('');
+    renderWatchCard();
+    loadDir(currentDir);
   }
 
   // ===== 设置页 =====
@@ -4210,6 +4450,15 @@
     $('patternRowDesc').textContent = hasPat ? '已启用 · 点击先验证旧密码再修改' : '未设置，首次进入私密区时引导创建';
 
     $('rootPathText').textContent = s.rootPath;
+    const wfDesc = $('watchFolderDesc');
+    if (wfDesc) {
+      const wf = B.getWatchFolder();
+      if (wf.path) {
+        wfDesc.textContent = `${wf.path} → ${B.getBaseName(wf.targetFolder || '')}（${wf.autoOnLaunch ? '自动同步中' : '已暂停'}）`;
+      } else {
+        wfDesc.textContent = '未设定 · 绑定后打开应用自动将 .md 移入对应分组';
+      }
+    }
     const isNative = B.hasNative('LocalMdFile');
     $('versionLabel').textContent = `当前版本 v${APP_VERSION}${isNative ? '' : '（预览版模拟环境）'}`;
 
@@ -4694,7 +4943,10 @@
     $('btnSetupOrChangePattern').onclick = () => {
       openPatternModal({ mode: B.hasPattern() ? 'change' : 'setup' });
     };
-    $('btnSettingsScan').onclick = openScannerModal;
+    $('btnSettingsScan').onclick = () => openScannerModal();
+    if ($('btnSettingsWatchFolder')) {
+      $('btnSettingsWatchFolder').onclick = openWatchFolderManagerModal;
+    }
     $('btnCopyRootPath').onclick = () => copyTextToClipboard(B.getSettings().rootPath, '根目录路径已复制');
     $('btnRequestStoragePerm').onclick = async () => {
       try {
@@ -4787,9 +5039,9 @@
       showToast(`已导入 ${count} 个本地 .md 文件`);
     });
 
-    // 真实选择本地文件夹导入其中的 .md 文件
+    // 真实选择本地文件夹导入其中的 .md/.markdown 文件（自动按目录树建多层分组）
     $('hiddenDirInput').addEventListener('change', async e => {
-      const files = [...(e.target.files || [])].filter(f => /\.(md|markdown|txt)$/i.test(f.name));
+      const files = [...(e.target.files || [])].filter(f => /\.(md|markdown)$/i.test(f.name));
       e.target.value = '';
       if (!files.length) {
         showToast('所选文件夹内没有 .md 文件');
@@ -4798,13 +5050,22 @@
       const target = e.target.dataset.targetFolder || '';
       const entries = [];
       for (const file of files) {
-        entries.push({ name: file.name, content: await file.text() });
+        entries.push({
+          name: file.name,
+          relativePath: file.webkitRelativePath || file.name,
+          content: await file.text()
+        });
       }
-      const count = B.importRawMdFileObjects(entries, target);
+      const res = B.importRawMdTreeEntries(entries, target);
       closeModal();
       renderHome();
       renderManager();
-      showToast(`已从目录导入 ${count} 个 .md 文件`);
+      updateSettingsUi();
+      if (!res.movedCount) {
+        showToast('所选文件夹内没有可导入的 .md 文件');
+        return;
+      }
+      showToast(formatFolderMoveToast(res, B.getBaseName(target)), 2800);
     });
 
     // 真实选择 .mdpack 导入（完全覆盖 / 合并防覆盖）
@@ -4864,6 +5125,12 @@
           lockPrivateZone(false);
         }
         ui.privateBgAt = 0;
+        const wf = B.getWatchFolder();
+        const now = Date.now();
+        if (wf.path && wf.autoOnLaunch && now - (ui.lastAutoWatchSyncAt || 0) > 5000) {
+          ui.lastAutoWatchSyncAt = now;
+          runWatchFolderSync({ silent: true });
+        }
       }
     });
     window.addEventListener('pagehide', () => {
@@ -5656,8 +5923,16 @@
           handleIncomingExternalFile(pending.file);
         }
       } catch (_) {}
+      // 启动静默同步常驻导入文件夹
+      if (B.getWatchFolder().path && B.getWatchFolder().autoOnLaunch) {
+        ui.lastAutoWatchSyncAt = Date.now();
+        setTimeout(() => runWatchFolderSync({ silent: true }), 400);
+      }
       // 静默检测新版（不打扰用户）
       setTimeout(() => checkForAppUpdate(true), 2200);
+    } else if (B.getWatchFolder().path && B.getWatchFolder().autoOnLaunch) {
+      ui.lastAutoWatchSyncAt = Date.now();
+      setTimeout(() => runWatchFolderSync({ silent: true }), 400);
     }
   }
 
