@@ -95,7 +95,8 @@
     layers: '<path d="M12 3.5L3 8l9 4.5L21 8l-9-4.5z" fill="currentColor" stroke="none"/><path d="M3 12.2l9 4.5 9-4.5" stroke-width="2"/><path d="M3 16.4l9 4.5 9-4.5" stroke-width="2"/>',
     notebookPlus: '<rect x="5" y="3" width="14" height="18" rx="2.5"/><path d="M12 9v6M9 12h6"/>',
     listCheck: '<path d="M4 6.5l1.6 1.6 2.8-2.8M11 7h9M4 12l1.6 1.6 2.8-2.8M11 12h9M4 17.5l1.6 1.6 2.8-2.8M11 17.5h9"/>',
-    gripLines: '<path d="M4 7h16M4 12h16M4 17h16" stroke-width="1.8"/>'
+    gripLines: '<path d="M4 7h16M4 12h16M4 17h16" stroke-width="1.8"/>',
+    graph: '<circle cx="6" cy="6" r="2.6"/><circle cx="18" cy="8" r="2.6"/><circle cx="10" cy="18" r="2.6"/><path d="M8.3 7.2l7.2.5M7.2 8.4l1.7 7M16.4 10.2l-4.4 5.4"/>'
   };
 
   function getColorHex(colorIdOrHex) {

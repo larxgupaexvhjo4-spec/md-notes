@@ -3635,3 +3635,200 @@ button.md-heat-cell { cursor: pointer; }
 .chart-form-row .chart-form-select { flex: 0 0 126px; width: 126px; }
 .chart-form-note { width: 100%; }
 .chart-form-rows .md-heat-grid { margin: 2px 0; }
+
+/* ===== v1.12.0 双链 + 知识图谱 + 闪卡 ===== */
+.view-graph { z-index: 28; }
+.md-wiki-link {
+  display: inline-flex;
+  align-items: center;
+  max-width: 100%;
+  box-sizing: border-box;
+  vertical-align: baseline;
+  margin: 0 1px;
+  padding: 1px 9px;
+  border-radius: 999px;
+  border: 1px solid rgba(245, 166, 35, 0.55);
+  background: var(--accent-soft);
+  color: var(--accent);
+  font-size: 0.94em;
+  font-weight: 650;
+  line-height: 1.55;
+  word-break: break-word;
+  cursor: pointer;
+}
+.md-wiki-link:active { transform: scale(0.97); }
+.md-backlinks {
+  margin-top: 26px;
+  padding: 14px;
+  border-radius: 16px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  box-sizing: border-box;
+  width: 100%;
+}
+.md-backlinks-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 14.5px;
+  font-weight: 750;
+  color: var(--text-primary);
+  margin-bottom: 10px;
+}
+.md-backlinks-count {
+  font-size: 12px;
+  font-weight: 700;
+  color: #241600;
+  background: #F5A623;
+  border-radius: 999px;
+  padding: 1px 8px;
+}
+.md-backlinks-empty { font-size: 13px; color: var(--text-muted); margin: 0; line-height: 1.6; word-break: break-word; }
+.md-backlinks-list { display: flex; flex-direction: column; gap: 7px; }
+.md-backlink-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  box-sizing: border-box;
+  text-align: left;
+  padding: 10px 12px;
+  border-radius: 12px;
+  background: var(--bg);
+  border: 1px solid var(--border);
+  color: var(--text-primary);
+  cursor: pointer;
+}
+.md-backlink-title { flex: 1; min-width: 0; font-size: 14px; font-weight: 650; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.md-backlink-folder { flex-shrink: 0; font-size: 12px; color: var(--text-muted); white-space: nowrap; }
+.wiki-picker-list {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  overflow-y: auto;
+  max-height: 46vh;
+}
+.wiki-picker-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  box-sizing: border-box;
+  text-align: left;
+  padding: 11px 12px;
+  border-radius: 12px;
+  background: var(--bg);
+  border: 1px solid var(--border);
+  color: var(--text-primary);
+  cursor: pointer;
+}
+.wiki-picker-new { border-color: rgba(245, 166, 35, 0.6); color: var(--accent); }
+.wiki-picker-title { flex: 1; min-width: 0; font-size: 14.5px; font-weight: 650; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.graph-subtitle {
+  margin: 0;
+  padding: 2px 18px 6px;
+  font-size: 13px;
+  color: var(--text-muted);
+  flex-shrink: 0;
+}
+.graph-body {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  padding: 4px 12px 14px;
+  box-sizing: border-box;
+  overflow: hidden;
+}
+.graph-svg { display: block; width: 100%; max-width: 560px; max-height: calc(100% - 34px); height: auto; }
+.graph-edge { stroke: var(--border); stroke-width: 1.6; opacity: 0.85; }
+.graph-node { cursor: pointer; }
+.graph-label { font-size: 11px; font-weight: 600; fill: var(--text-body); }
+.graph-label-hi { fill: var(--accent); font-weight: 800; }
+.graph-hint { margin: 8px 0 0; font-size: 12px; color: var(--text-muted); text-align: center; flex-shrink: 0; }
+.graph-empty {
+  max-width: 320px;
+  text-align: center;
+  color: var(--text-muted);
+  font-size: 14px;
+  line-height: 1.7;
+}
+#btnGraphIsolated.active { background: var(--accent); color: #1A1200; }
+.md-flash-block { cursor: default; }
+.md-flash-edit-chip { pointer-events: auto; cursor: pointer; border: none; font-family: inherit; }
+.md-flash-progress {
+  font-size: 12.5px;
+  color: var(--text-muted);
+  text-align: center;
+  margin: 0 44px 10px;
+}
+.md-flash-card {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  width: 100%;
+  box-sizing: border-box;
+  min-height: 168px;
+  padding: 20px 18px;
+  border-radius: 18px;
+  border: 1.5px solid rgba(245, 166, 35, 0.5);
+  background: linear-gradient(150deg, var(--accent-soft), var(--bg) 72%);
+  color: var(--text-primary);
+  cursor: pointer;
+  font-family: inherit;
+  transition: transform 0.18s ease;
+}
+.md-flash-card:active { transform: scale(0.985); }
+.md-flash-card.flipped { border-color: rgba(46, 196, 182, 0.55); background: linear-gradient(150deg, rgba(46, 196, 182, 0.14), var(--bg) 72%); }
+.md-flash-side {
+  font-size: 11.5px;
+  font-weight: 800;
+  letter-spacing: 0.14em;
+  color: var(--accent);
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  padding: 2px 10px;
+}
+.md-flash-card.flipped .md-flash-side { color: #2EC4B6; }
+.md-flash-text {
+  font-size: 19px;
+  font-weight: 700;
+  line-height: 1.55;
+  text-align: center;
+  word-break: break-word;
+  white-space: pre-wrap;
+  max-width: 100%;
+}
+.md-flash-hint { font-size: 12px; color: var(--text-muted); }
+.md-flash-controls {
+  display: flex;
+  gap: 7px;
+  margin-top: 10px;
+  width: 100%;
+  box-sizing: border-box;
+}
+.md-flash-btn {
+  flex: 1;
+  min-width: 0;
+  padding: 9px 4px;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  background: var(--bg);
+  color: var(--text-primary);
+  font-size: 13.5px;
+  font-weight: 650;
+  white-space: nowrap;
+  cursor: pointer;
+  font-family: inherit;
+}
+.md-flash-btn:disabled { opacity: 0.35; }
+.md-flash-btn.primary { background: linear-gradient(135deg, #FFC65C, #F08A00); border-color: transparent; color: #241600; }
+.md-flash-btn.danger-soft { color: #EF6F6C; border-color: rgba(239, 111, 108, 0.45); }
+.md-flash-finish { text-align: center; padding: 12px 4px 4px; }
+.md-flash-finish-score { font-size: 24px; font-weight: 850; color: var(--accent); }
+.md-flash-finish-note { font-size: 13.5px; color: var(--text-muted); margin: 6px 0 4px; }

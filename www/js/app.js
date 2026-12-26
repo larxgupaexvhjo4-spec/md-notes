@@ -44,6 +44,10 @@
     findIndex: -1,
     listMode: null, // null | 'bullet' | 'number'
     chartCollapsed: {}, // 树状图折叠状态（按块起始行+节点路径）
+    noteNavStack: [], // 双链跳转返回栈
+    flashSessions: {}, // 闪卡练习会话（仅内存）
+    graphShowIsolated: false,
+    lastOpenedNoteId: null,
     previewLongPressAt: 0,
     listEnterLock: false
   };
@@ -199,6 +203,9 @@
     $('chevAllNotes').innerHTML = renderUiIcon('chevronRight', 16);
     $('chevPrivate').innerHTML = renderUiIcon('chevronRight', 16);
     $('chevTrash').innerHTML = renderUiIcon('chevronRight', 16);
+    if ($('iconGraph')) $('iconGraph').innerHTML = renderUiIcon('graph', 20);
+    if ($('chevGraph')) $('chevGraph').innerHTML = renderUiIcon('chevronRight', 16);
+    if ($('btnCloseGraph')) $('btnCloseGraph').innerHTML = renderUiIcon('close', 20);
     $('btnManagerScan').innerHTML = `${renderUiIcon('scan', 18)}<span>扫描手机内的 .md</span>`;
     if ($('btnMgrEdit')) $('btnMgrEdit').innerHTML = `${renderUiIcon('edit', 19)}<span>编辑</span>`;
     if ($('btnMgrPin')) $('btnMgrPin').innerHTML = `${renderUiIcon('pin', 19)}<span>置顶</span>`;
@@ -1386,6 +1393,7 @@
     const editing = ui.managerEditMode;
     $('countAllNotes').textContent = B.countAllNormalNotes();
     $('countTrash').textContent = B.countTrashNotes();
+    if ($('countGraph')) $('countGraph').textContent = buildWikiGraph(null, false).nodes.length;
     if ($('privLockMini')) {
       $('privLockMini').innerHTML = renderUiIcon(ui.privateUnlocked ? 'unlock' : 'lock', 14);
     }
@@ -1401,9 +1409,11 @@
     $('btnGoAllNotes').classList.toggle('sys-disabled', editing);
     $('btnGoPrivate').classList.toggle('sys-disabled', editing);
     $('btnGoTrash').classList.toggle('sys-disabled', editing);
+    if ($('btnOpenGraph')) $('btnOpenGraph').classList.toggle('sys-disabled', editing);
     $('chevAllNotes').classList.toggle('hidden', editing);
     $('chevPrivate').classList.toggle('hidden', editing);
     $('chevTrash').classList.toggle('hidden', editing);
+    if ($('chevGraph')) $('chevGraph').classList.toggle('hidden', editing);
     document.querySelectorAll('#viewManager [data-sys-check]').forEach(el => {
       el.classList.toggle('hidden', !editing);
     });
@@ -1482,7 +1492,9 @@
   }
 
   // ===== 极简纯文本编辑页 =====
-  function openEditor(noteId = null) {
+  function openEditor(noteId = null, opts = {}) {
+    if (!opts.keepNavStack) ui.noteNavStack = [];
+    if (noteId) ui.lastOpenedNoteId = noteId;
     applyEditorFontSizes();
     if (noteId) {
       const existing = B.getNoteById(noteId);
@@ -1515,6 +1527,7 @@
     updateUndoRedoButtons();
 
     $('viewEditor').classList.remove('hidden');
+    if (opts.preview) toggleEditorPreview(true);
   }
 
   function updateEditorInfoBar() {
@@ -1595,6 +1608,13 @@
     closeEditorFindBar();
     toggleEditorPreview(false);
     flushEditorSave(true);
+    if (ui.noteNavStack.length) {
+      const prev = ui.noteNavStack.pop();
+      if (prev && B.getNoteById(prev.id)) {
+        openEditor(prev.id, { keepNavStack: true, preview: prev.preview });
+        return;
+      }
+    }
     ui.activeNote = null;
     ui.editorSessionInitial = null;
     ui.editorSnapshotTaken = false;
@@ -1941,6 +1961,13 @@
       codeTokens.push(`<code>${code}</code>`);
       return token;
     });
+    s = s.replace(/\[\[([^\]\[\n]+)\]\]/g, (_, inner) => {
+      const pipe = inner.indexOf('|');
+      const target = (pipe >= 0 ? inner.slice(0, pipe) : inner).trim();
+      const display = (pipe >= 0 ? inner.slice(pipe + 1) : inner).trim() || target;
+      if (!target) return inner;
+      return `<button type="button" class="md-wiki-link" data-wiki-target="${target.replace(/"/g, '&quot;')}">${display}</button>`;
+    });
     s = s.replace(/!\[([^\]]*)\]\(([^)\s]+)\)/g, (_, alt) => `[图片: ${alt || '未命名'}]`);
     s = s.replace(/\[([^\]]+)\]\(([^)\s]+)\)/g, (full, text, url) => {
       const safeUrl = url.replace(/&amp;/g, '&').trim();
@@ -1987,6 +2014,10 @@
       s = s.replace(/^\s*[-*+]\s+\[[ xX]\]\s+/, '');
       s = s.replace(/^\s*[-*+•]\s+/, '');
       s = s.replace(/^\s*\d+[.)]\s+/, '');
+      s = s.replace(/\[\[([^\]\[\n]+)\]\]/g, (_, inner) => {
+        const pipe = inner.indexOf('|');
+        return (pipe >= 0 ? inner.slice(pipe + 1) : inner).trim();
+      });
       s = s.replace(/!\[([^\]]*)\]\([^)]+\)/g, '$1');
       s = s.replace(/\[([^\]]+)\]\(([^)]+)\)/g, (_, label, url) => (label.trim() === url.trim() ? url.trim() : `${label.trim()} ${url.trim()}`));
       s = s.replace(/\*\*([^*]+)\*\*/g, '$1');
@@ -3091,6 +3122,784 @@
     openChartEditor({ mode: 'edit', parsed, start, end });
   }
 
+  // ===== v1.12.0 双链 + 知识图谱 + 闪卡 =====
+  // 双链语法：[[笔记标题]] / [[笔记标题|显示文字]]（代码块与行内代码内不解析）
+  // 闪卡存储（填表生成）：```flashcard / 标题: xxx / 正面: ... / 背面: ...（逐对）
+  function noteDisplayTitle(note) {
+    if (!note) return '无标题';
+    const t = String(note.title || '').trim();
+    if (t) return t;
+    const f = String(note.filename || '').replace(/\.(md|markdown)$/i, '').trim();
+    return f || '无标题';
+  }
+
+  function getAllLinkableNotes() {
+    let notes = B.getNotesForView({ type: 'all' }).slice();
+    if (ui.privateUnlocked) notes = notes.concat(B.getNotesForView({ type: 'private' }));
+    return notes;
+  }
+
+  function extractWikiLinks(content) {
+    const lines = String(content || '').split(/\r?\n/);
+    const kept = [];
+    let inFence = false;
+    for (const line of lines) {
+      if (/^```/.test(line.trim())) {
+        inFence = !inFence;
+        continue;
+      }
+      if (!inFence) kept.push(line);
+    }
+    const text = kept.join('\n').replace(/`[^`\n]*`/g, '');
+    const links = [];
+    const re = /\[\[([^\]\[\n]+)\]\]/g;
+    let m;
+    while ((m = re.exec(text)) !== null) {
+      const inner = m[1];
+      const pipe = inner.indexOf('|');
+      const target = (pipe >= 0 ? inner.slice(0, pipe) : inner).trim();
+      const display = (pipe >= 0 ? inner.slice(pipe + 1) : inner).trim() || target;
+      if (target) links.push({ target, display });
+    }
+    return links;
+  }
+
+  function wikiTitleKeys(note) {
+    const keys = [];
+    const title = String(note.title || '').trim();
+    const fileBase = String(note.filename || '').replace(/\.(md|markdown)$/i, '').trim();
+    if (title) keys.push(title);
+    if (fileBase && fileBase !== title) keys.push(fileBase);
+    return keys;
+  }
+
+  // 匹配规则：标题/文件名精确匹配优先，其次忽略大小写精确匹配，再其次非法字符映射后的文件名匹配
+  function findWikiMatches(target, notes) {
+    const t = String(target || '').trim();
+    if (!t) return [];
+    const pool = notes || getAllLinkableNotes();
+    const byRecent = list => list.slice().sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0));
+    let hits = pool.filter(n => wikiTitleKeys(n).some(k => k === t));
+    if (hits.length) return byRecent(hits);
+    const lower = t.toLowerCase();
+    hits = pool.filter(n => wikiTitleKeys(n).some(k => k.toLowerCase() === lower));
+    if (hits.length) return byRecent(hits);
+    const sanitized = B.sanitizeFileName ? B.sanitizeFileName(t) : t;
+    if (sanitized && sanitized !== t) {
+      hits = pool.filter(n => wikiTitleKeys(n).some(k => k === sanitized || k.toLowerCase() === sanitized.toLowerCase()));
+      if (hits.length) return byRecent(hits);
+    }
+    return [];
+  }
+
+  function resolveWikiTarget(target, notes) {
+    const hits = findWikiMatches(target, notes);
+    return hits.length ? hits[0] : null;
+  }
+
+  function computeBacklinks(currentNote, notes) {
+    if (!currentNote) return [];
+    const pool = notes || getAllLinkableNotes();
+    const result = [];
+    for (const note of pool) {
+      if (note.id === currentNote.id) continue;
+      const links = extractWikiLinks(note.content || '');
+      const hit = links.some(link => {
+        const resolved = resolveWikiTarget(link.target, pool);
+        if (resolved) return resolved.id === currentNote.id;
+        // 当前笔记尚未落盘（草稿）时，按标题直接比对
+        return wikiTitleKeys(currentNote).some(k => k === link.target || k.toLowerCase() === link.target.toLowerCase());
+      });
+      if (hit) result.push(note);
+    }
+    return result.sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0));
+  }
+
+  function renderBacklinksHtml() {
+    if (!ui.activeNote) return '';
+    const current = Object.assign({}, ui.activeNote, {
+      title: $('editorTitle') ? $('editorTitle').value : ui.activeNote.title
+    });
+    if (!String(current.title || '').trim() && !current.filename) return '';
+    const backlinks = computeBacklinks(current);
+    const head = `<div class="md-backlinks-head">反向链接<span class="md-backlinks-count">${backlinks.length}</span></div>`;
+    if (!backlinks.length) {
+      return `<section class="md-backlinks">${head}<p class="md-backlinks-empty">暂无其他笔记链接到这里。在别的笔记里写 [[${escapeHtml(noteDisplayTitle(current))}]] 即可建立双链。</p></section>`;
+    }
+    const items = backlinks.map(note => {
+      const folder = note.zone === 'private' ? '私密便签' : (B.getBaseName(note.folderPath || '') || '默认');
+      return `<button type="button" class="md-backlink-item" data-backlink-id="${escapeHtml(note.id)}">
+        <span class="md-backlink-title">${escapeHtml(noteDisplayTitle(note))}</span>
+        <span class="md-backlink-folder">${escapeHtml(folder)}</span>
+      </button>`;
+    }).join('');
+    return `<section class="md-backlinks">${head}<div class="md-backlinks-list">${items}</div></section>`;
+  }
+
+  function jumpToNote(noteId, preview = true) {
+    if (!noteId) return;
+    if (ui.activeNote && ui.activeNote.id !== noteId) {
+      flushEditorSave(false);
+      const saved = B.getNoteById(ui.activeNote.id);
+      if (saved) ui.noteNavStack.push({ id: saved.id, preview: ui.editorPreviewMode });
+    }
+    openEditor(noteId, { keepNavStack: true, preview });
+  }
+
+  function openWikiTarget(target) {
+    const t = String(target || '').trim();
+    if (!t) return;
+    flushEditorSave(false);
+    const matches = findWikiMatches(t);
+    if (matches.length === 1) {
+      jumpToNote(matches[0].id, true);
+      return;
+    }
+    if (matches.length > 1) {
+      showModal(
+        `<div class="sheet">
+          <div class="sheet-handle"></div>
+          <div class="sheet-header">
+            <h3 class="sheet-title">有 ${matches.length} 篇同名笔记</h3>
+            <button class="pill-action-btn" id="wikiPickClose">取消</button>
+          </div>
+          <p class="dialog-msg" style="margin:0">请选择要打开的「${escapeHtml(t)}」：</p>
+          <div class="action-list">
+            ${matches.map(note => `<button class="action-item" data-wiki-choice="${escapeHtml(note.id)}">
+              <span class="action-item-left"><span>${escapeHtml(noteDisplayTitle(note))}</span></span>
+              <span class="md-backlink-folder">${escapeHtml(note.zone === 'private' ? '私密便签' : (B.getBaseName(note.folderPath || '') || '默认'))} · ${escapeHtml(formatShortDate(note.updatedAt))}</span>
+            </button>`).join('')}
+          </div>
+        </div>`
+      );
+      $('wikiPickClose').onclick = closeModal;
+      $('modalBackdrop').querySelectorAll('[data-wiki-choice]').forEach(btn => {
+        btn.onclick = () => {
+          const id = btn.getAttribute('data-wiki-choice');
+          closeModal();
+          jumpToNote(id, true);
+        };
+      });
+      return;
+    }
+    openConfirmDialog({
+      title: '新建笔记？',
+      message: `没有找到标题为「${t}」的笔记。要新建一篇并打开吗？`,
+      confirmText: '新建并打开',
+      onConfirm: () => {
+        const zone = ui.activeNote && ui.activeNote.zone === 'private' ? 'private' : 'normal';
+        const folderPath = zone === 'normal' && ui.activeNote ? (ui.activeNote.folderPath || '') : '';
+        const draft = B.createDraftNote(folderPath, zone);
+        draft.title = t;
+        draft.content = '';
+        const res = B.saveNote(draft);
+        if (res && res.saved) {
+          jumpToNote(res.saved.id, false);
+          showToast(`已新建「${t}」`);
+        } else {
+          showToast('新建失败，请重试');
+        }
+      }
+    });
+  }
+
+  function insertTextAtCursor(text) {
+    const ta = $('editorBody');
+    const start = ta.selectionStart;
+    const end = ta.selectionEnd;
+    const next = ta.value.slice(0, start) + text + ta.value.slice(end);
+    applyEditorBodyEdit(next, start + text.length);
+  }
+
+  function openWikiLinkPicker() {
+    if (ui.editorPreviewMode || !ui.activeNote) return;
+    const currentId = ui.activeNote.id;
+    showModal(
+      `<div class="sheet chart-editor-sheet">
+        <div class="sheet-handle"></div>
+        <div class="sheet-header">
+          <h3 class="sheet-title">插入双链</h3>
+          <button class="pill-action-btn" id="wikiPickerClose">取消</button>
+        </div>
+        <input class="chart-form-input chart-form-title" id="wikiPickerSearch" placeholder="搜索笔记标题，或输入新标题…" autocomplete="off">
+        <div class="wiki-picker-list" id="wikiPickerList"></div>
+        <p class="chart-form-tip">点选已有笔记插入 [[标题]]；输入不存在的标题可新建链接，之后在阅读视图点它即可建笔记。</p>
+      </div>`
+    );
+    const renderList = () => {
+      const q = ($('wikiPickerSearch').value || '').trim();
+      const qLower = q.toLowerCase();
+      let notes = getAllLinkableNotes().filter(n => n.id !== currentId);
+      if (q) {
+        notes = notes.filter(n => noteDisplayTitle(n).toLowerCase().includes(qLower)
+          || String(n.content || '').toLowerCase().includes(qLower));
+      }
+      notes = notes.slice(0, 60);
+      const exact = q && findWikiMatches(q).length > 0;
+      let html = '';
+      if (q && !exact) {
+        html += `<button type="button" class="wiki-picker-item wiki-picker-new" data-wiki-new="1">
+          <span class="wiki-picker-title">＋ 新建链接 [[${escapeHtml(q)}]]</span>
+          <span class="md-backlink-folder">点开时建笔记</span>
+        </button>`;
+      }
+      html += notes.map(note => `<button type="button" class="wiki-picker-item" data-wiki-pick="${escapeHtml(noteDisplayTitle(note))}">
+        <span class="wiki-picker-title">${escapeHtml(noteDisplayTitle(note))}</span>
+        <span class="md-backlink-folder">${escapeHtml(note.zone === 'private' ? '私密便签' : (B.getBaseName(note.folderPath || '') || '默认'))}</span>
+      </button>`).join('');
+      if (!html) html = '<p class="chart-form-empty">没有匹配的笔记，输入标题即可新建链接。</p>';
+      $('wikiPickerList').innerHTML = html;
+      $('wikiPickerList').querySelectorAll('[data-wiki-pick]').forEach(btn => {
+        btn.onclick = () => {
+          const title = btn.getAttribute('data-wiki-pick');
+          closeModal();
+          insertTextAtCursor(`[[${title}]]`);
+          $('editorBody').focus();
+        };
+      });
+      const newBtn = $('wikiPickerList').querySelector('[data-wiki-new]');
+      if (newBtn) {
+        newBtn.onclick = () => {
+          const title = ($('wikiPickerSearch').value || '').trim();
+          if (!title) return;
+          closeModal();
+          insertTextAtCursor(`[[${title}]]`);
+          $('editorBody').focus();
+        };
+      }
+    };
+    $('wikiPickerClose').onclick = closeModal;
+    $('wikiPickerSearch').addEventListener('input', renderList);
+    renderList();
+    setTimeout(() => $('wikiPickerSearch').focus(), 60);
+  }
+
+  // 知识图谱：节点=有出/入链的笔记，边=[[双链]]，确定性力导向布局，整图适配屏幕
+  const GRAPH_MAX_NODES = 80;
+  function buildWikiGraph(notes, showIsolated) {
+    const pool = (notes || getAllLinkableNotes()).slice();
+    const byId = new Map(pool.map(n => [n.id, n]));
+    const degree = new Map(pool.map(n => [n.id, 0]));
+    const edgeKeys = new Set();
+    const edges = [];
+    for (const note of pool) {
+      const targets = new Set();
+      for (const link of extractWikiLinks(note.content || '')) {
+        const resolved = resolveWikiTarget(link.target, pool);
+        if (resolved && resolved.id !== note.id) targets.add(resolved.id);
+      }
+      for (const targetId of targets) {
+        const key = `${note.id}->${targetId}`;
+        if (edgeKeys.has(key)) continue;
+        edgeKeys.add(key);
+        edges.push({ source: note.id, target: targetId });
+        degree.set(note.id, (degree.get(note.id) || 0) + 1);
+        degree.set(targetId, (degree.get(targetId) || 0) + 1);
+      }
+    }
+    let nodes = pool.filter(n => showIsolated || (degree.get(n.id) || 0) > 0);
+    let truncated = 0;
+    if (nodes.length > GRAPH_MAX_NODES) {
+      truncated = nodes.length - GRAPH_MAX_NODES;
+      nodes = nodes.slice()
+        .sort((a, b) => ((degree.get(b.id) || 0) - (degree.get(a.id) || 0)) || ((b.updatedAt || 0) - (a.updatedAt || 0)))
+        .slice(0, GRAPH_MAX_NODES);
+    }
+    const keep = new Set(nodes.map(n => n.id));
+    const keptEdges = edges.filter(e => keep.has(e.source) && keep.has(e.target));
+    const finalDegree = new Map(nodes.map(n => [n.id, 0]));
+    keptEdges.forEach(e => {
+      finalDegree.set(e.source, finalDegree.get(e.source) + 1);
+      finalDegree.set(e.target, finalDegree.get(e.target) + 1);
+    });
+    return {
+      nodes: nodes.map(n => ({
+        id: n.id,
+        title: noteDisplayTitle(n),
+        folderPath: n.folderPath || '',
+        zone: n.zone,
+        degree: finalDegree.get(n.id) || 0,
+        updatedAt: n.updatedAt || 0
+      })),
+      edges: keptEdges,
+      truncated,
+      totalNotes: pool.length
+    };
+  }
+
+  function layoutWikiGraph(nodes, edges, width, height) {
+    const W = width || 340;
+    const H = height || 520;
+    const pad = 38;
+    const pos = new Map();
+    const n = nodes.length;
+    if (!n) return pos;
+    if (n === 1) {
+      pos.set(nodes[0].id, { x: W / 2, y: H / 2 });
+      return pos;
+    }
+    // 确定性种子：按下标哈希生成初始角度抖动，保证每次打开布局一致
+    const seedRand = i => {
+      let h = (i + 1) * 2654435761 % 4294967296;
+      h = (h ^ (h >> 13)) * 1274126177 % 4294967296;
+      return ((h ^ (h >> 16)) % 10000) / 10000;
+    };
+    const pts = nodes.map((node, i) => {
+      const angle = (i / n) * Math.PI * 2 + seedRand(i) * 0.6;
+      const radius = Math.min(W, H) * (0.22 + seedRand(i + 97) * 0.2);
+      return { id: node.id, x: W / 2 + Math.cos(angle) * radius, y: H / 2 + Math.sin(angle) * radius * (H / Math.max(W, 1)) * 0.72 };
+    });
+    const indexOf = new Map(pts.map((p, i) => [p.id, i]));
+    const links = edges
+      .map(e => [indexOf.get(e.source), indexOf.get(e.target)])
+      .filter(pair => pair[0] !== undefined && pair[1] !== undefined);
+    const iterations = n > 50 ? 140 : 240;
+    for (let iter = 0; iter < iterations; iter++) {
+      const cooling = 1 - iter / iterations;
+      const fx = new Array(n).fill(0);
+      const fy = new Array(n).fill(0);
+      for (let i = 0; i < n; i++) {
+        for (let j = i + 1; j < n; j++) {
+          let dx = pts[i].x - pts[j].x;
+          let dy = pts[i].y - pts[j].y;
+          let dist2 = dx * dx + dy * dy;
+          if (dist2 < 1) { dx = seedRand(i * 31 + j) - 0.5; dy = seedRand(j * 31 + i) - 0.5; dist2 = 1; }
+          const force = Math.min(2600 / dist2, 2.4) * cooling;
+          const dist = Math.sqrt(dist2);
+          fx[i] += (dx / dist) * force;
+          fy[i] += (dy / dist) * force;
+          fx[j] -= (dx / dist) * force;
+          fy[j] -= (dy / dist) * force;
+        }
+      }
+      for (const [a, b] of links) {
+        const dx = pts[b].x - pts[a].x;
+        const dy = pts[b].y - pts[a].y;
+        const dist = Math.max(1, Math.hypot(dx, dy));
+        const force = (dist - 92) * 0.012 * cooling;
+        fx[a] += (dx / dist) * force * dist * 0.06;
+        fy[a] += (dy / dist) * force * dist * 0.06;
+        fx[b] -= (dx / dist) * force * dist * 0.06;
+        fy[b] -= (dy / dist) * force * dist * 0.06;
+      }
+      for (let i = 0; i < n; i++) {
+        fx[i] += (W / 2 - pts[i].x) * 0.008 * cooling;
+        fy[i] += (H / 2 - pts[i].y) * 0.008 * cooling;
+        pts[i].x += Math.max(-14, Math.min(14, fx[i]));
+        pts[i].y += Math.max(-14, Math.min(14, fy[i]));
+        pts[i].x = Math.max(pad, Math.min(W - pad, pts[i].x));
+        pts[i].y = Math.max(pad, Math.min(H - pad, pts[i].y));
+      }
+    }
+    pts.forEach(p => pos.set(p.id, { x: p.x, y: p.y }));
+    return pos;
+  }
+
+  function renderWikiGraph() {
+    const body = $('graphBody');
+    if (!body) return;
+    const graph = buildWikiGraph(null, ui.graphShowIsolated);
+    const highlightId = (ui.activeNote && ui.activeNote.id) || ui.lastOpenedNoteId;
+    $('graphSubtitle').textContent = graph.nodes.length
+      ? `${graph.nodes.length} 篇笔记 · ${graph.edges.length} 条双链${graph.truncated ? `（另有 ${graph.truncated} 篇未显示）` : ''}`
+      : '暂无双链';
+    $('btnGraphIsolated').classList.toggle('active', !!ui.graphShowIsolated);
+    $('btnGraphIsolated').textContent = ui.graphShowIsolated ? '隐藏孤立笔记' : '显示孤立笔记';
+    if (!graph.nodes.length) {
+      body.innerHTML = `<div class="graph-empty">
+        <p>还没有知识图谱。</p>
+        <p>在任意笔记里写 [[另一篇笔记的标题]]，或点编辑页工具栏的「双链」插入，两篇笔记就会在这里连起来。</p>
+      </div>`;
+      return;
+    }
+    const W = 340;
+    const H = 520;
+    const pos = layoutWikiGraph(graph.nodes, graph.edges, W, H);
+    const showLabels = graph.nodes.length <= 42;
+    const edgeSvg = graph.edges.map(e => {
+      const a = pos.get(e.source);
+      const b = pos.get(e.target);
+      if (!a || !b) return '';
+      return `<line x1="${a.x.toFixed(1)}" y1="${a.y.toFixed(1)}" x2="${b.x.toFixed(1)}" y2="${b.y.toFixed(1)}" class="graph-edge"/>`;
+    }).join('');
+    const nodeSvg = graph.nodes.map((node, i) => {
+      const p = pos.get(node.id);
+      const r = 7 + Math.min(10, node.degree * 1.7);
+      const isHi = node.id === highlightId;
+      const fill = isHi ? '#F5A623' : chartColor(i);
+      const label = showLabels || isHi || node.degree >= 3
+        ? `<text x="${p.x.toFixed(1)}" y="${(p.y + r + 13).toFixed(1)}" text-anchor="middle" class="graph-label${isHi ? ' graph-label-hi' : ''}">${escapeHtml(wrapSvgLabel(node.title, 7, 1)[0])}</text>`
+        : '';
+      return `<g class="graph-node" data-graph-note="${escapeHtml(node.id)}" role="button" aria-label="打开${escapeHtml(node.title)}">
+        <circle cx="${p.x.toFixed(1)}" cy="${p.y.toFixed(1)}" r="${(r + 9).toFixed(1)}" fill="transparent"/>
+        <circle cx="${p.x.toFixed(1)}" cy="${p.y.toFixed(1)}" r="${r.toFixed(1)}" fill="${fill}" fill-opacity="${isHi ? 1 : 0.82}" stroke="${isHi ? '#FFC65C' : fill}" stroke-width="${isHi ? 2.5 : 1.4}"/>
+        ${label}
+      </g>`;
+    }).join('');
+    body.innerHTML = `<svg class="graph-svg" viewBox="0 0 ${W} ${H}" role="img" aria-label="知识图谱">${edgeSvg}${nodeSvg}</svg>
+      <p class="graph-hint">点任意圆点打开对应笔记 · 圆越大链接越多${graph.nodes.length > 42 ? ' · 笔记较多时只显示重要标签' : ''}</p>`;
+    body.querySelectorAll('[data-graph-note]').forEach(el => {
+      el.addEventListener('click', () => {
+        const id = el.getAttribute('data-graph-note');
+        if (B.getNoteById(id)) openEditor(id, { preview: true });
+      });
+    });
+  }
+
+  function openGraphView() {
+    $('viewGraph').classList.remove('hidden');
+    renderWikiGraph();
+  }
+
+  function closeGraphView() {
+    $('viewGraph').classList.add('hidden');
+  }
+
+  // ===== 闪卡 =====
+  function parseFlashcardBlock(lang, codeLines) {
+    if (String(lang || '').trim().toLowerCase() !== 'flashcard') return null;
+    let title = '';
+    const cards = [];
+    let pendingFront = null;
+    for (const raw of codeLines || []) {
+      const line = String(raw == null ? '' : raw).trim();
+      if (!line) continue;
+      const titleMatch = line.match(/^(?:标题|title)[:：=]\s*(.*)$/i);
+      if (titleMatch && !cards.length && pendingFront === null) {
+        title = titleMatch[1].trim();
+        continue;
+      }
+      const frontMatch = line.match(/^(?:正面|问题|Q)[:：]\s?(.*)$/i);
+      if (frontMatch) {
+        if (pendingFront !== null) cards.push([pendingFront, '']);
+        pendingFront = frontMatch[1].trim();
+        continue;
+      }
+      const backMatch = line.match(/^(?:背面|答案|A)[:：]\s?(.*)$/i);
+      if (backMatch) {
+        if (pendingFront !== null) {
+          cards.push([pendingFront, backMatch[1].trim()]);
+          pendingFront = null;
+        }
+        continue;
+      }
+      if (pendingFront === null && (line.includes('|') || line.includes('｜'))) {
+        const idx = Math.max(line.indexOf('|'), line.indexOf('｜'));
+        const sep = line[idx];
+        const at = line.indexOf(sep);
+        const front = line.slice(0, at).trim();
+        const back = line.slice(at + 1).trim();
+        if (front) cards.push([front, back]);
+      }
+    }
+    if (pendingFront !== null) cards.push([pendingFront, '']);
+    const clean = cards.filter(c => String(c[0]).trim());
+    if (!clean.length) return null;
+    return { kind: 'flashcard', title, cards: clean };
+  }
+
+  function serializeFlashcardBlock(draft) {
+    const body = [];
+    if (draft.title && draft.title.trim()) body.push(`标题: ${draft.title.trim().replace(/\s*\n\s*/g, ' ')}`);
+    draft.cards.forEach(card => {
+      body.push(`正面: ${String(card[0]).trim().replace(/\s*\n\s*/g, ' ')}`);
+      body.push(`背面: ${String(card[1]).trim().replace(/\s*\n\s*/g, ' ')}`);
+    });
+    return ['```flashcard', ...body, '```'].join('\n');
+  }
+
+  function flashcardPlainText(parsed) {
+    if (!parsed) return '';
+    const head = parsed.title ? `${parsed.title}（闪卡 ${parsed.cards.length} 张）\n` : `闪卡 ${parsed.cards.length} 张\n`;
+    return head + parsed.cards.map((c, i) => `${i + 1}. Q: ${c[0]}\n   A: ${c[1]}`).join('\n');
+  }
+
+  function createFlashSession(cards, order) {
+    const total = cards.length;
+    return {
+      total,
+      queue: order ? order.slice() : cards.map((_, i) => i),
+      pos: 0,
+      flipped: false,
+      mastered: [],
+      finished: total === 0,
+      signature: JSON.stringify(cards)
+    };
+  }
+
+  function flashMark(session, mastered) {
+    if (!session || session.finished || session.pos >= session.queue.length) return session;
+    const cardIdx = session.queue[session.pos];
+    if (mastered) {
+      if (!session.mastered.includes(cardIdx)) session.mastered.push(cardIdx);
+    } else {
+      session.queue.push(cardIdx); // 还没掌握：排到本轮末尾再练
+    }
+    session.pos++;
+    session.flipped = false;
+    if (session.pos >= session.queue.length) session.finished = true;
+    return session;
+  }
+
+  function flashShuffleRemaining(session, rng) {
+    if (!session || session.finished) return session;
+    const rand = rng || Math.random;
+    const rest = session.queue.slice(session.pos);
+    for (let i = rest.length - 1; i > 0; i--) {
+      const j = Math.floor(rand() * (i + 1));
+      const tmp = rest[i];
+      rest[i] = rest[j];
+      rest[j] = tmp;
+    }
+    session.queue = session.queue.slice(0, session.pos).concat(rest);
+    session.flipped = false;
+    return session;
+  }
+
+  function getFlashSession(blockKey, parsed) {
+    const signature = JSON.stringify(parsed.cards);
+    let session = ui.flashSessions[blockKey];
+    if (!session || session.signature !== signature || session.total !== parsed.cards.length) {
+      session = createFlashSession(parsed.cards);
+      ui.flashSessions[blockKey] = session;
+    }
+    return session;
+  }
+
+  function renderFlashcardInnerHtml(parsed, opts) {
+    const options = opts || {};
+    const titleHtml = parsed.title
+      ? `<div class="md-chart-title">${escapeHtml(parsed.title)}</div>`
+      : '<div class="md-chart-title">闪卡</div>';
+    if (options.preview) {
+      const first = parsed.cards[0] || ['', ''];
+      return titleHtml
+        + `<div class="md-flash-progress">共 ${parsed.cards.length} 张 · 预览第 1 张正面</div>`
+        + `<div class="md-flash-card"><span class="md-flash-side">正面</span><div class="md-flash-text">${escapeHtml(first[0])}</div><span class="md-flash-hint">阅读视图中点卡片翻面</span></div>`;
+    }
+    const session = getFlashSession(options.blockKey || 'flash', parsed);
+    if (session.finished) {
+      const unmastered = parsed.cards.map((_, i) => i).filter(i => !session.mastered.includes(i));
+      return titleHtml
+        + `<div class="md-flash-finish">
+            <div class="md-flash-finish-score">掌握 ${session.mastered.length} / ${session.total}</div>
+            <p class="md-flash-finish-note">${unmastered.length ? `还有 ${unmastered.length} 张没掌握` : '全部掌握，太棒了！'}</p>
+            <div class="md-flash-controls">
+              ${unmastered.length ? '<button type="button" class="md-flash-btn primary" data-flash-action="retry-unmastered">再练未掌握</button>' : ''}
+              <button type="button" class="md-flash-btn" data-flash-action="restart">重新开始</button>
+            </div>
+          </div>`;
+    }
+    const cardIdx = session.queue[session.pos];
+    const card = parsed.cards[cardIdx] || ['', ''];
+    const sideText = session.flipped ? card[1] : card[0];
+    return titleHtml
+      + `<div class="md-flash-progress">第 ${Math.min(session.pos + 1, session.queue.length)} / 共 ${session.queue.length} 次 · 已掌握 ${session.mastered.length}/${session.total}</div>`
+      + `<button type="button" class="md-flash-card${session.flipped ? ' flipped' : ''}" data-flash-action="flip" aria-label="翻转闪卡">
+          <span class="md-flash-side">${session.flipped ? '背面' : '正面'}</span>
+          <span class="md-flash-text">${escapeHtml(sideText || '（空）')}</span>
+          <span class="md-flash-hint">${session.flipped ? '点卡片翻回正面' : '点卡片看答案'}</span>
+        </button>`
+      + `<div class="md-flash-controls">
+          <button type="button" class="md-flash-btn" data-flash-action="prev" ${session.pos === 0 ? 'disabled' : ''}>上一张</button>
+          <button type="button" class="md-flash-btn" data-flash-action="shuffle">随机</button>
+          <button type="button" class="md-flash-btn" data-flash-action="next">下一张</button>
+          <button type="button" class="md-flash-btn" data-flash-action="finish">结束</button>
+        </div>`
+      + `<div class="md-flash-controls md-flash-mark">
+          <button type="button" class="md-flash-btn danger-soft" data-flash-action="unmastered">还没掌握</button>
+          <button type="button" class="md-flash-btn primary" data-flash-action="mastered">已掌握</button>
+        </div>`;
+  }
+
+  function renderFlashcardBlockHtml(parsed, start, end) {
+    const noteKey = ui.activeNote ? ui.activeNote.id : 'draft';
+    return `<div class="md-chart-block md-flash-block md-copy-block" data-flash-block="1" data-raw-start="${start}" data-raw-end="${end}">`
+      + '<button type="button" class="md-chart-edit-chip md-flash-edit-chip" data-flash-action="edit">✎ 编辑</button>'
+      + renderFlashcardInnerHtml(parsed, { blockKey: `${noteKey}:L${start}` })
+      + '</div>';
+  }
+
+  function handleFlashAction(blockEl, action) {
+    const start = Number(blockEl.getAttribute('data-raw-start'));
+    const end = Number(blockEl.getAttribute('data-raw-end'));
+    const lines = $('editorBody').value.split(/\r?\n/);
+    const fence = (lines[start] || '').trim().match(/^```\s*([A-Za-z]+)?/);
+    const parsed = parseFlashcardBlock(fence ? fence[1] : '', lines.slice(start + 1, end));
+    if (!parsed) return;
+    if (action === 'edit') {
+      openFlashcardEditor({ mode: 'edit', parsed, start, end });
+      return;
+    }
+    const noteKey = ui.activeNote ? ui.activeNote.id : 'draft';
+    const blockKey = `${noteKey}:L${start}`;
+    const session = getFlashSession(blockKey, parsed);
+    if (action === 'flip') session.flipped = !session.flipped;
+    else if (action === 'prev') {
+      if (session.pos > 0) session.pos--;
+      session.finished = false;
+      session.flipped = false;
+    } else if (action === 'next') {
+      if (session.pos < session.queue.length - 1) session.pos++;
+      else session.finished = true;
+      session.flipped = false;
+    } else if (action === 'shuffle') flashShuffleRemaining(session);
+    else if (action === 'mastered') flashMark(session, true);
+    else if (action === 'unmastered') flashMark(session, false);
+    else if (action === 'finish') session.finished = true;
+    else if (action === 'restart') ui.flashSessions[blockKey] = createFlashSession(parsed.cards);
+    else if (action === 'retry-unmastered') {
+      const unmastered = parsed.cards.map((_, i) => i).filter(i => !session.mastered.includes(i));
+      const next = createFlashSession(parsed.cards, unmastered.length ? unmastered : undefined);
+      next.mastered = session.mastered.slice();
+      ui.flashSessions[blockKey] = next;
+    }
+    const wrap = document.querySelector('.editor-body-wrap');
+    const prevScroll = wrap ? wrap.scrollTop : 0;
+    renderEditorPreviewContent();
+    if (wrap) wrap.scrollTop = prevScroll;
+  }
+
+  function openFlashcardEditor(opts) {
+    const options = opts || {};
+    const isEdit = options.mode === 'edit';
+    const draft = {
+      title: isEdit && options.parsed ? (options.parsed.title || '') : '',
+      cards: isEdit && options.parsed
+        ? options.parsed.cards.map(c => [c[0], c[1]])
+        : [['问题示例', '答案示例'], ['', '']]
+    };
+    let deleteArmed = false;
+
+    const renderForm = () => {
+      const rowsHtml = draft.cards.map((card, i) => `
+        <div class="chart-form-event">
+          <div class="chart-form-row">
+            <span class="chart-form-dot" style="background:${chartColor(i)}"></span>
+            <input class="chart-form-input" data-flash-front="${i}" value="${escapeHtml(card[0])}" placeholder="正面（问题）" autocomplete="off">
+            <button type="button" class="chart-form-mini" data-flash-up="${i}" aria-label="上移">↑</button>
+            <button type="button" class="chart-form-mini" data-flash-down="${i}" aria-label="下移">↓</button>
+            <button type="button" class="chart-form-mini" data-flash-del="${i}" aria-label="删除这张">×</button>
+          </div>
+          <input class="chart-form-input chart-form-note" data-flash-back="${i}" value="${escapeHtml(card[1])}" placeholder="背面（答案）" autocomplete="off">
+        </div>`).join('');
+      showModal(
+        `<div class="sheet chart-editor-sheet">
+          <div class="sheet-handle"></div>
+          <div class="sheet-header">
+            <h3 class="sheet-title">${isEdit ? '修改闪卡' : '插入闪卡'}</h3>
+            <button class="pill-action-btn" id="flashCancel">取消</button>
+          </div>
+          <input class="chart-form-input chart-form-title" id="flashTitleInput" value="${escapeHtml(draft.title)}" placeholder="卡组标题（可不填，如：心理学基础）" autocomplete="off">
+          <div class="chart-form-rows">${rowsHtml}</div>
+          <button type="button" class="chart-form-add" id="flashAddCard">＋ 添加一张卡</button>
+          <div class="chart-form-preview-label">实时预览</div>
+          <div class="chart-form-preview md-chart-block" id="flashPreview"></div>
+          <div class="sheet-btn-row chart-form-actions">
+            ${isEdit ? `<button class="pill-action-btn danger" id="flashDelete">${deleteArmed ? '确认删除？' : '删除闪卡'}</button>` : ''}
+            <span class="chart-form-spacer"></span>
+            <button class="pill-action-btn primary" id="flashSave">${isEdit ? '保存修改' : '插入笔记'}</button>
+          </div>
+        </div>`
+      );
+
+      const cleanCards = () => draft.cards
+        .map(c => [String(c[0]).trim(), String(c[1]).trim()])
+        .filter(c => c[0]);
+      const updatePreview = () => {
+        const cards = cleanCards();
+        $('flashPreview').innerHTML = cards.length
+          ? renderFlashcardInnerHtml({ kind: 'flashcard', title: draft.title.trim(), cards }, { preview: true })
+          : '<p class="chart-form-empty">填好正面和背面后，这里会显示预览。</p>';
+      };
+      $('flashCancel').onclick = closeModal;
+      $('flashTitleInput').oninput = e => {
+        draft.title = e.target.value;
+        updatePreview();
+      };
+      document.querySelectorAll('[data-flash-front]').forEach(inp => {
+        inp.oninput = e => {
+          draft.cards[Number(inp.getAttribute('data-flash-front'))][0] = e.target.value;
+          updatePreview();
+        };
+      });
+      document.querySelectorAll('[data-flash-back]').forEach(inp => {
+        inp.oninput = e => {
+          draft.cards[Number(inp.getAttribute('data-flash-back'))][1] = e.target.value;
+          updatePreview();
+        };
+      });
+      const bindMini = (attr, fn) => {
+        document.querySelectorAll(`[${attr}]`).forEach(btn => {
+          btn.onclick = () => {
+            fn(Number(btn.getAttribute(attr)));
+            renderForm();
+          };
+        });
+      };
+      bindMini('data-flash-del', i => {
+        if (draft.cards.length > 1) draft.cards.splice(i, 1);
+      });
+      bindMini('data-flash-up', i => {
+        if (i > 0) {
+          const tmp = draft.cards[i - 1];
+          draft.cards[i - 1] = draft.cards[i];
+          draft.cards[i] = tmp;
+        }
+      });
+      bindMini('data-flash-down', i => {
+        if (i < draft.cards.length - 1) {
+          const tmp = draft.cards[i + 1];
+          draft.cards[i + 1] = draft.cards[i];
+          draft.cards[i] = tmp;
+        }
+      });
+      $('flashAddCard').onclick = () => {
+        draft.cards.push(['', '']);
+        renderForm();
+      };
+      if (isEdit && $('flashDelete')) {
+        $('flashDelete').onclick = () => {
+          if (!deleteArmed) {
+            deleteArmed = true;
+            renderForm();
+            return;
+          }
+          closeModal();
+          if (replaceChartBlockLines(options.start, options.end, null)) showToast('已删除闪卡');
+        };
+      }
+      $('flashSave').onclick = () => {
+        const cards = cleanCards();
+        if (!cards.length) {
+          showToast('请至少填一张卡的正面');
+          return;
+        }
+        if (cards.some(c => !c[1])) {
+          showToast('有卡片背面还没填答案');
+          return;
+        }
+        const blockText = serializeFlashcardBlock({ title: draft.title.trim(), cards });
+        closeModal();
+        if (isEdit) {
+          if (replaceChartBlockLines(options.start, options.end, blockText)) showToast('闪卡已更新');
+        } else {
+          insertChartAtCursor(blockText);
+          $('editorBody').focus();
+          showToast('已插入闪卡，切换到阅读视图即可翻卡练习');
+        }
+      };
+      updatePreview();
+    };
+
+    renderForm();
+  }
+
+  function openInsertFlashcardEditor() {
+    if (ui.editorPreviewMode) return;
+    openFlashcardEditor({ mode: 'insert' });
+  }
+
   function renderMarkdownPreview(title, content) {
     const lines = String(content || '').split(/\r?\n/);
     const html = [];
@@ -3119,8 +3928,11 @@
         const end = i < lines.length ? i : i - 1;
         if (i < lines.length) i++;
         const parsedChart = parseChartBlock(fenceLang, codeLines);
+        const parsedFlash = parsedChart ? null : parseFlashcardBlock(fenceLang, codeLines);
         if (parsedChart) {
           html.push(renderChartBlockHtml(parsedChart, start, end));
+        } else if (parsedFlash) {
+          html.push(renderFlashcardBlockHtml(parsedFlash, start, end));
         } else {
           html.push(`<pre class="md-code-block md-copy-block" data-raw-start="${start}" data-raw-end="${end}"><code>${escapeHtml(codeLines.join('\n'))}</code></pre>`);
         }
@@ -3243,7 +4055,8 @@
     if (!html.length) {
       html.push('<p style="color:var(--text-muted)">（空内容，点击右上角图标返回纯文本编辑）</p>');
     } else {
-      html.push('<div class="md-preview-hint">长按任意段落可复制纯文本（自动剔除 Markdown 符号）· 点按图表可修改</div>');
+      html.push(renderBacklinksHtml());
+      html.push('<div class="md-preview-hint">长按任意段落可复制纯文本（自动剔除 Markdown 符号）· 点按图表/闪卡可修改 · 点双链跳转笔记</div>');
     }
     return html.join('');
   }
@@ -3302,6 +4115,12 @@
       }
     }
     let cleanBlock = stripMarkdownSymbols(rawText) || (blockEl.textContent || '').trim();
+    if (blockEl.getAttribute('data-flash-block') === '1') {
+      const rawLines = rawText.split(/\r?\n/);
+      const fence = (rawLines[0] || '').trim().match(/^```\s*([A-Za-z]+)?/);
+      const parsed = parseFlashcardBlock(fence ? fence[1] : '', rawLines.slice(1, -1));
+      if (parsed) cleanBlock = flashcardPlainText(parsed);
+    }
     if (blockEl.getAttribute('data-chart-block') === '1') {
       const rawLines = rawText.split(/\r?\n/);
       const fence = (rawLines[0] || '').trim().match(/^```\s*([A-Za-z]+)?/);
@@ -3614,6 +4433,10 @@
 
   function parseInlineCanvasSpans(rawText) {
     let s = String(rawText || '');
+    s = s.replace(/\[\[([^\]\[\n]+)\]\]/g, (_, inner) => {
+      const pipe = inner.indexOf('|');
+      return (pipe >= 0 ? inner.slice(pipe + 1) : inner).trim();
+    });
     s = s.replace(/!\[([^\]]*)\]\(([^)\s]+)\)/g, (_, alt) => `[图片: ${alt || '未命名'}]`);
     s = s.replace(/\[([^\]]+)\]\(([^)\s]+)\)/g, (_, text) => text);
     const spans = [];
@@ -3716,7 +4539,9 @@
         }
         if (i < lines.length) i++;
         const parsedChart = parseChartBlock(fenceLang, codeLines);
+        const parsedFlash = parsedChart ? null : parseFlashcardBlock(fenceLang, codeLines);
         if (parsedChart) blocks.push({ type: 'chart', parsed: parsedChart });
+        else if (parsedFlash) blocks.push({ type: 'flashcard', parsed: parsedFlash });
         else blocks.push({ type: 'code', text: codeLines.join('\n') || ' ' });
         continue;
       }
@@ -3852,6 +4677,15 @@
         const chartH = canvasChartHeight(block.parsed, maxW);
         laid.push({ kind: 'chart', x: padX, y, w: maxW, h: chartH, parsed: block.parsed });
         y += chartH + 16;
+        return;
+      }
+      if (block.type === 'flashcard') {
+        const size = 23;
+        const lineH = 34;
+        const lines = layoutStyledBlock(measure, flashcardPlainText(block.parsed), maxW - 36, size, 'normal');
+        const boxH = 20 + lines.length * lineH;
+        laid.push({ kind: 'quote', x: padX, y, w: maxW, h: boxH, lines, size, lineH });
+        y += boxH + 12;
         return;
       }
       if (block.type === 'code') {
@@ -5308,6 +6142,7 @@
         danger: true,
         onClick: () => {
           if (note) B.moveNoteToTrash(note.id);
+          ui.noteNavStack = [];
           ui.activeNote = null;
           $('viewEditor').classList.add('hidden');
           renderHome();
@@ -6488,6 +7323,11 @@
     $('btnEditorFolderPick').onclick = pickFolderForActiveEditor;
     $('btnEditorHr').onclick = openDividerStyleSheet;
     if ($('btnEditorChart')) $('btnEditorChart').onclick = openInsertChartEditor;
+    if ($('btnEditorWiki')) $('btnEditorWiki').onclick = openWikiLinkPicker;
+    if ($('btnEditorFlash')) $('btnEditorFlash').onclick = openInsertFlashcardEditor;
+    if ($('btnOpenGraph')) $('btnOpenGraph').onclick = () => { if (!ui.managerEditMode) openGraphView(); };
+    if ($('btnCloseGraph')) $('btnCloseGraph').onclick = closeGraphView;
+    if ($('btnGraphIsolated')) $('btnGraphIsolated').onclick = () => { ui.graphShowIsolated = !ui.graphShowIsolated; renderWikiGraph(); };
     $('btnEditorBullet').onclick = () => toggleEditorListMode('bullet');
     $('btnEditorNumber').onclick = () => toggleEditorListMode('number');
     $('editorBody').addEventListener('keydown', e => {
@@ -6557,7 +7397,7 @@
     };
     previewEl.addEventListener('pointerdown', e => {
       if (e.button !== undefined && e.button !== 0) return;
-      if (e.target.closest('.md-task-cb, a')) return;
+      if (e.target.closest('.md-task-cb, a, .md-wiki-link, .md-backlink-item, [data-flash-action]')) return;
       const block = e.target.closest('.md-copy-block, .md-hr');
       if (!block) return;
       clearPvLongPress();
@@ -6585,7 +7425,7 @@
     previewEl.addEventListener('pointerup', clearPvLongPress);
     previewEl.addEventListener('pointercancel', clearPvLongPress);
     previewEl.addEventListener('contextmenu', e => {
-      if (e.target.closest('.md-task-cb, a')) return;
+      if (e.target.closest('.md-task-cb, a, .md-wiki-link, .md-backlink-item, [data-flash-action]')) return;
       const block = e.target.closest('.md-copy-block, .md-hr');
       if (!block) return;
       e.preventDefault();
@@ -6599,6 +7439,22 @@
     // 点按图表修改；点树节点角标折叠/展开（长按复制刚触发时不响应点按）
     previewEl.addEventListener('click', e => {
       if (Date.now() - (ui.previewLongPressAt || 0) < 700) return;
+      const wikiLink = e.target.closest('[data-wiki-target]');
+      if (wikiLink) {
+        openWikiTarget(wikiLink.getAttribute('data-wiki-target'));
+        return;
+      }
+      const backlink = e.target.closest('[data-backlink-id]');
+      if (backlink) {
+        jumpToNote(backlink.getAttribute('data-backlink-id'), true);
+        return;
+      }
+      const flashBtn = e.target.closest('[data-flash-action]');
+      if (flashBtn) {
+        const flashBlock = e.target.closest('[data-flash-block="1"]');
+        if (flashBlock) handleFlashAction(flashBlock, flashBtn.getAttribute('data-flash-action'));
+        return;
+      }
       const toggle = e.target.closest('[data-tree-toggle]');
       const chartBlock = e.target.closest('[data-chart-block="1"]');
       const heatCell = e.target.closest('[data-heat-day]');
@@ -6984,6 +7840,7 @@
   function canGoBack() {
     if (!$('popoverBackdrop').classList.contains('hidden')) return true;
     if (!$('modalBackdrop').classList.contains('hidden')) return true;
+    if (!$('viewGraph').classList.contains('hidden')) return true;
     if (!$('viewSplit').classList.contains('hidden')) return true;
     if (!$('viewEditor').classList.contains('hidden')) return true;
     if (!$('viewSearch').classList.contains('hidden')) return true;
@@ -7001,6 +7858,12 @@
     }
     if (!$('modalBackdrop').classList.contains('hidden')) {
       closeModal();
+      return true;
+    }
+    if (!$('viewEditor').classList.contains('hidden')) {
+      // 编辑页在图谱之上时，返回先关编辑页露出图谱（下方统一处理）
+    } else if (!$('viewGraph').classList.contains('hidden')) {
+      closeGraphView();
       return true;
     }
     if (!$('viewSplit').classList.contains('hidden')) {
