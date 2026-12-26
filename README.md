@@ -9,11 +9,11 @@
   - 备用（CDN 加速）：https://cdn.jsdelivr.net/gh/larxgupaexvhjo4-spec/md-notes@main/www/index.html
 - **安卓 APK 下载页（GitHub Release）**：
   - https://github.com/larxgupaexvhjo4-spec/md-notes/releases/latest
-- **国内免梯子直连下载 APK（v1.12.0）**：
-  - https://hk.gh-proxy.org/https://github.com/larxgupaexvhjo4-spec/md-notes/releases/download/v1.12.0/MdNotes-v1.12.0.apk
-  - https://gh-proxy.org/https://github.com/larxgupaexvhjo4-spec/md-notes/releases/download/v1.12.0/MdNotes-v1.12.0.apk
-  - https://gh-proxy.com/https://github.com/larxgupaexvhjo4-spec/md-notes/releases/download/v1.12.0/MdNotes-v1.12.0.apk
-  - https://ghproxy.net/https://github.com/larxgupaexvhjo4-spec/md-notes/releases/download/v1.12.0/MdNotes-v1.12.0.apk
+- **国内免梯子直连下载 APK（v1.13.0）**：
+  - https://hk.gh-proxy.org/https://github.com/larxgupaexvhjo4-spec/md-notes/releases/download/v1.13.0/MdNotes-v1.13.0.apk
+  - https://gh-proxy.org/https://github.com/larxgupaexvhjo4-spec/md-notes/releases/download/v1.13.0/MdNotes-v1.13.0.apk
+  - https://gh-proxy.com/https://github.com/larxgupaexvhjo4-spec/md-notes/releases/download/v1.13.0/MdNotes-v1.13.0.apk
+  - https://ghproxy.net/https://github.com/larxgupaexvhjo4-spec/md-notes/releases/download/v1.13.0/MdNotes-v1.13.0.apk
 
 ## 核心特性
 
@@ -27,6 +27,7 @@
 - **图表与分割线（v1.10.0）**：编辑页工具栏「图表」填表创建柱状图、饼图与从上到下无限分叉的树状图（节点可折叠/展开），不用手打语法；阅读视图点按图表随时修改/删除，柱状图与饼图一键互换；图表按屏幕宽度自动缩放一屏完整显示、不用左右滑，分享为图片时同步绘制；分割线改为全宽渐隐线 + 中心暖黄菱形饰点。
 - **图表第二批（v1.11.0）**：新增折线图（平滑曲线+面积填充）、打卡热力图（按月日历点按打卡、连续天数汇总，阅读视图点格子直接打卡）、时间轴（日期/标题/备注，可排序）、四象限图（重要/紧急 2×2 分区）；与第一批共用填表创建与点按修改，柱状/饼图/折线一键互换，全部一屏完整显示、分享图片同步绘制。
 - **双链、知识图谱与闪卡（v1.12.0）**：正文 `[[笔记标题]]` / `[[标题|显示文字]]` 阅读视图点按跳转（同名选择、不存在一键新建、返回栈回退），编辑页工具栏「双链」搜索选笔记插入，阅读视图底部反向链接列表；分组页「知识图谱」整图一屏显示双链关系、点圆点打开笔记、可显示孤立笔记；工具栏「闪卡」填表创建卡组，阅读视图翻卡/随机/掌握标记（未掌握末尾重练）/完成统计，点按随时修改，分享图片绘制问答清单。
+- **所见即所得编辑（v1.13.0）**：取消独立阅读模式与眼睛图标，打开笔记即排版好的阅读界面，点文字直接编辑、图表/闪卡渲染状态点按修改、分割线点按换样式；圆点/数字为列表模式开关（回车自动续项、编号自动重排、退格删标记）；纯文本源码编辑保留在 ⋮ 菜单。
 - **手势与更新**：屏幕左右边缘侧滑返回上一步（带暖黄指示条）；固定签名 Release APK，后续覆盖升级不丢本地数据，应用内多镜像免翻墙自动检测更新。
 
 ## 目录结构

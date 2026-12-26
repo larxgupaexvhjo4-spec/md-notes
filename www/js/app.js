@@ -35,6 +35,14 @@
     splitCuts: new Set(),
     splitStripHr: false,
     editorPreviewMode: false,
+    editorMode: (() => { try { return localStorage.getItem('mdnotes_editor_mode') === 'raw' ? 'raw' : 'wysiwyg'; } catch (_) { return 'wysiwyg'; } })(),
+    wysEditIdx: -1, // 所见即所得：正在编辑的块序号（-2 = 虚拟新段落）
+    wysInsertAfterIdx: -1,
+    wysEditOriginal: '',
+    wysSelectedIdx: -1,
+    wysFocusPending: false,
+    wysDraft: null,
+    wysCommitting: false,
     editorSessionInitial: null,
     editorSnapshotTaken: false,
     searchMode: 'all',
@@ -213,7 +221,6 @@
     if ($('btnMgrDelete')) $('btnMgrDelete').innerHTML = `${renderUiIcon('trash', 19)}<span>删除</span>`;
 
     $('btnEditorBack').innerHTML = renderUiIcon('back', 20);
-    $('btnEditorPreview').innerHTML = renderUiIcon('eye', 18);
     $('btnEditorUndo').innerHTML = renderUiIcon('undo', 18);
     $('btnEditorRedo').innerHTML = renderUiIcon('redo', 18);
     $('btnEditorShare').innerHTML = renderUiIcon('share', 18);
@@ -1523,11 +1530,13 @@
     ui.undoStack = [{ title: ui.activeNote.title || '', content: ui.activeNote.content || '' }];
     ui.redoStack = [];
     closeEditorFindBar();
+    ui.wysEditIdx = -1;
+    ui.wysDraft = null;
+    ui.wysSelectedIdx = -1;
     toggleEditorPreview(false);
     updateUndoRedoButtons();
 
     $('viewEditor').classList.remove('hidden');
-    if (opts.preview) toggleEditorPreview(true);
   }
 
   function updateEditorInfoBar() {
@@ -1561,12 +1570,19 @@
     ui.activeNote.title = snap.title;
     ui.activeNote.content = snap.content;
     ui.editorDirty = true;
+    ui.wysEditIdx = -1;
+    ui.wysDraft = null;
     updateEditorInfoBar();
     scheduleAutoSave();
     updateUndoRedoButtons();
+    if (isWysiwygMode()) renderWysiwygEditor(true);
   }
 
   function performUndo() {
+    if (ui.wysEditIdx !== -1 && (ui.wysDraft || '') !== (ui.wysEditOriginal || '')) {
+      cancelWysEdit();
+      return;
+    }
     if (ui.undoStack.length <= 1) return;
     const cur = ui.undoStack.pop();
     ui.redoStack.push(cur);
@@ -1574,6 +1590,7 @@
   }
 
   function performRedo() {
+    if (ui.wysEditIdx !== -1) commitWysEdit();
     if (!ui.redoStack.length) return;
     const next = ui.redoStack.pop();
     ui.undoStack.push(next);
@@ -1581,6 +1598,7 @@
   }
 
   function flushEditorSave(showEmptyDiscardToast = false) {
+    if (ui.wysEditIdx === -2) commitWysEdit();
     clearTimeout(ui.saveTimer);
     if (!ui.activeNote) return;
     ui.activeNote.title = $('editorTitle').value;
@@ -1604,6 +1622,7 @@
   }
 
   function closeEditor() {
+    commitWysEdit();
     clearTimeout(ui.undoTimer);
     closeEditorFindBar();
     toggleEditorPreview(false);
@@ -1652,13 +1671,156 @@
   }
 
   function bulletPrefixOf(line) {
-    const m = String(line || '').match(/^(\s*)•\s?/);
+    const s = String(line || '');
+    if (isHrLine(s)) return '';
+    const m = s.match(/^\s*[-•](?:\s+|$)/);
     return m ? m[0] : '';
   }
 
   function numberPrefixOf(line) {
     const m = String(line || '').match(/^(\s*)(\d+)\.\s?/);
     return m ? { raw: m[0], num: Number(m[2]) } : null;
+  }
+
+
+  // 列表模式：存储为标准 Markdown「- 事项」/「1. 事项」，编号自动重排
+  function stripListMarker(line) {
+    const s = String(line || '');
+    const task = s.match(/^(\s*)[-*+]\s+\[[ xX]\]\s+/);
+    if (task) return { indent: task[1], rest: s.slice(task[0].length) };
+    const b = bulletPrefixOf(s);
+    if (b) return { indent: (s.match(/^\s*/) || [''])[0], rest: s.slice(b.length) };
+    const n = numberPrefixOf(s);
+    if (n) return { indent: (s.match(/^\s*/) || [''])[0], rest: s.slice(n.raw.length) };
+    return null;
+  }
+
+  function convertListMarkers(text, mode) {
+    let n = 0;
+    return String(text || '').split('\n').map(line => {
+      if (!line.trim()) return line;
+      const stripped = stripListMarker(line);
+      const indent = stripped ? stripped.indent : (line.match(/^\s*/) || [''])[0];
+      const rest = stripped ? stripped.rest : line.trimStart();
+      n++;
+      return indent + (mode === 'bullet' ? '- ' : `${n}. `) + rest;
+    }).join('\n');
+  }
+
+  function renumberNumberedText(text) {
+    const lines = String(text || '').split('\n');
+    let expected = null;
+    return lines.map(line => {
+      const m = numberPrefixOf(line);
+      if (!m) {
+        if (line.trim()) expected = null;
+        return line;
+      }
+      if (expected === null) expected = m.num;
+      const indent = (line.match(/^\s*/) || [''])[0];
+      const rest = line.slice(m.raw.length);
+      const out = `${indent}${expected}. ${rest}`;
+      expected++;
+      return out;
+    }).join('\n');
+  }
+
+  function renumberWithCursor(text, pos) {
+    const next = renumberNumberedText(text);
+    if (next === text) return { text, pos };
+    const beforeLines = String(text).slice(0, pos).split('\n');
+    const lineIdx = beforeLines.length - 1;
+    const oldLines = String(text).split('\n');
+    const newLines = next.split('\n');
+    let delta = 0;
+    for (let i = 0; i < lineIdx && i < oldLines.length; i++) {
+      delta += (newLines[i] || '').length - oldLines[i].length;
+    }
+    const oldPrefix = numberPrefixOf(oldLines[lineIdx] || '');
+    const newPrefix = numberPrefixOf(newLines[lineIdx] || '');
+    if (oldPrefix && newPrefix) {
+      const col = beforeLines[lineIdx].length;
+      if (col >= oldPrefix.raw.length) delta += newPrefix.raw.length - oldPrefix.raw.length;
+    }
+    return { text: next, pos: Math.max(0, pos + delta) };
+  }
+
+  // 退格删标记：光标在事项内容开头时去掉标记变普通段落；光标在标记前时与上一行合并
+  function removeListMarkerAt(text, pos) {
+    const range = currentEditorLineRange(text, pos);
+    const stripped = stripListMarker(range.line);
+    if (!stripped) return null;
+    const markerLen = range.line.length - stripped.rest.length;
+    const removedNum = numberPrefixOf(range.line);
+    // 删除编号项后，后续连续编号从被删序号起重排
+    const renumberFollowing = (nextText, fromLineIdx) => {
+      if (!removedNum) return renumberNumberedText(nextText);
+      const lines = nextText.split('\n');
+      let expected = removedNum.num;
+      for (let i = fromLineIdx + 1; i < lines.length; i++) {
+        const m = numberPrefixOf(lines[i]);
+        if (!m) break;
+        const indent = (lines[i].match(/^\s*/) || [''])[0];
+        lines[i] = `${indent}${expected}. ${lines[i].slice(m.raw.length)}`;
+        expected++;
+      }
+      return renumberNumberedText(lines.join('\n'));
+    };
+    const lineIdx = text.slice(0, range.start).split('\n').length - 1;
+    if (pos === range.start + markerLen) {
+      const next = text.slice(0, range.start) + stripped.indent + stripped.rest + text.slice(range.end);
+      return { text: renumberFollowing(next, lineIdx), pos: range.start + stripped.indent.length };
+    }
+    if (pos === range.start && range.start > 0) {
+      const next = text.slice(0, range.start - 1) + stripped.rest + text.slice(range.end);
+      return { text: renumberFollowing(next, lineIdx - 1), pos: range.start - 1 };
+    }
+    return null;
+  }
+
+  function handleWysListNewline(ta) {
+    const text = ta.value;
+    const start = ta.selectionStart;
+    const end = ta.selectionEnd;
+    const range = currentEditorLineRange(text, start);
+    const stripped = stripListMarker(range.line);
+    if (stripped && !stripped.rest.trim()) {
+      // 空事项回车：去掉标记并退出列表模式
+      const next = text.slice(0, range.start) + text.slice(range.end);
+      ta.value = renumberNumberedText(next);
+      ta.setSelectionRange(range.start, range.start);
+      setEditorListMode(null);
+      onWysTextareaInput(ta);
+      return true;
+    }
+    let insert;
+    if (ui.listMode === 'bullet') {
+      insert = '\n- ';
+    } else {
+      const cur = numberPrefixOf(range.line);
+      insert = `\n${cur ? cur.num + 1 : 1}. `;
+    }
+    let next = text.slice(0, start) + insert + text.slice(end);
+    let pos = start + insert.length;
+    if (ui.listMode === 'number') {
+      const r = renumberWithCursor(next, pos);
+      next = r.text;
+      pos = r.pos;
+    }
+    ta.value = next;
+    ta.setSelectionRange(pos, pos);
+    onWysTextareaInput(ta);
+    return true;
+  }
+
+  function handleWysListBackspace(ta) {
+    if (ta.selectionStart !== ta.selectionEnd) return false;
+    const res = removeListMarkerAt(ta.value, ta.selectionStart);
+    if (!res) return false;
+    ta.value = res.text;
+    ta.setSelectionRange(res.pos, res.pos);
+    onWysTextareaInput(ta);
+    return true;
   }
 
   function ensureListMarkerOnCurrentLine() {
@@ -1668,7 +1830,7 @@
     const range = currentEditorLineRange(text, pos);
     if (ui.listMode === 'bullet') {
       if (bulletPrefixOf(range.line)) return;
-      const next = text.slice(0, range.start) + '• ' + range.line + text.slice(range.end);
+      const next = text.slice(0, range.start) + '- ' + range.line + text.slice(range.end);
       applyEditorBodyEdit(next, pos + 2);
     } else if (ui.listMode === 'number') {
       if (numberPrefixOf(range.line)) return;
@@ -1692,10 +1854,41 @@
     if (ui.editorPreviewMode) return;
     if (ui.listMode === mode) {
       setEditorListMode(null);
-      $('editorBody').focus();
+      const ta = isWysiwygMode() ? $('wysEditTextarea') : $('editorBody');
+      if (ta) ta.focus();
+      showToast('已退出列表模式');
       return;
     }
     setEditorListMode(mode);
+    if (isWysiwygMode()) {
+      const marker = mode === 'bullet' ? '- ' : '1. ';
+      const ta = $('wysEditTextarea');
+      const segs = segmentNoteBlocks($('editorBody').value);
+      const editSeg = ui.wysEditIdx >= 0 ? segs[ui.wysEditIdx] : null;
+      if (ta && ui.wysEditIdx !== -1 && (ui.wysEditIdx === -2 || (editSeg && ['paragraph', 'list', 'task'].includes(editSeg.type)))) {
+        ta.value = convertListMarkers(ta.value.trim() ? ta.value : marker.trimEnd() === '-' ? '- ' : '1. ', mode);
+        if (!ta.value.trim() || ta.value.trim() === '-' || ta.value.trim() === '1.') ta.value = marker;
+        onWysTextareaInput(ta);
+        ta.focus();
+        const pos = ta.value.length;
+        try { ta.setSelectionRange(pos, pos); } catch (_) {}
+      } else if (ui.wysSelectedIdx >= 0 && segs[ui.wysSelectedIdx]
+        && ['paragraph', 'list', 'task'].includes(segs[ui.wysSelectedIdx].type)) {
+        startWysEdit(ui.wysSelectedIdx);
+        const wta = $('wysEditTextarea');
+        if (wta) {
+          wta.value = convertListMarkers(wta.value, mode);
+          onWysTextareaInput(wta);
+          wta.focus();
+        }
+      } else {
+        let after = ui.wysSelectedIdx;
+        if (after < 0 || after >= segs.length) after = segs.length - 1;
+        startWysNewParagraph(segs.some(sg => sg.type !== 'blank') ? after : -1, marker);
+      }
+      showToast(mode === 'bullet' ? '圆点列表模式：回车自动续项，再点圆点退出' : '数字列表模式：回车自动编号，再点数字退出');
+      return;
+    }
     ensureListMarkerOnCurrentLine();
     $('editorBody').focus();
   }
@@ -1727,7 +1920,7 @@
       }
       e.preventDefault();
       ui.listEnterLock = true;
-      const insert = '\n• ';
+      const insert = '\n- ';
       const next = text.slice(0, start) + insert + text.slice(end);
       applyEditorBodyEdit(next, start + insert.length);
       setTimeout(() => { ui.listEnterLock = false; }, 0);
@@ -1749,8 +1942,8 @@
       ui.listEnterLock = true;
       const nextNum = numbered ? numbered.num + 1 : 1;
       const insert = `\n${nextNum}. `;
-      const next = text.slice(0, start) + insert + text.slice(end);
-      applyEditorBodyEdit(next, start + insert.length);
+      const r = renumberWithCursor(text.slice(0, start) + insert + text.slice(end), start + insert.length);
+      applyEditorBodyEdit(r.text, r.pos);
       setTimeout(() => { ui.listEnterLock = false; }, 0);
       return true;
     }
@@ -1772,13 +1965,14 @@
     ta.focus();
   }
 
-  function openDividerStyleSheet() {
+  function openDividerStyleSheet(editLineIdx) {
     if (ui.editorPreviewMode) return;
+    const editingLine = typeof editLineIdx === 'number' && editLineIdx >= 0 ? editLineIdx : -1;
     showModal(
       `<div class="sheet">
         <div class="sheet-handle"></div>
         <div class="sheet-header">
-          <h3 class="sheet-title">格式</h3>
+          <h3 class="sheet-title">${editingLine >= 0 ? '分割线样式' : '插入分割线'}</h3>
           <button class="pill-action-btn" id="hrClose">取消</button>
         </div>
         <div class="hr-style-grid">
@@ -1799,14 +1993,33 @@
             <span>双线</span>
           </button>
         </div>
+        ${editingLine >= 0 ? '<div class="sheet-btn-row"><button class="pill-action-btn danger" id="hrDelete">删除分割线</button></div>' : ''}
       </div>`
     );
     $('hrClose').onclick = closeModal;
+    if (editingLine >= 0 && $('hrDelete')) {
+      $('hrDelete').onclick = () => {
+        closeModal();
+        deleteDividerAtLine(editingLine);
+      };
+    }
     document.querySelectorAll('[data-hr-style]').forEach(btn => {
       btn.onclick = () => {
         const style = btn.getAttribute('data-hr-style');
         closeModal();
-        insertEditorDivider(style);
+        if (editingLine >= 0) {
+          const lines = $('editorBody').value.split(/\r?\n/);
+          if (editingLine < lines.length && isHrLine(lines[editingLine])) {
+            lines[editingLine] = HR_STYLE_MARKERS[style] || HR_STYLE_MARKERS.solid;
+            applyEditorBodyEdit(lines.join('\n'), 0);
+            if (isWysiwygMode()) renderWysiwygEditor(true);
+            showToast('分割线样式已更新');
+          }
+        } else if (isWysiwygMode()) {
+          insertWysBlock(HR_STYLE_MARKERS[style] || HR_STYLE_MARKERS.solid);
+        } else {
+          insertEditorDivider(style);
+        }
       };
     });
   }
@@ -1823,7 +2036,7 @@
     updateEditorInfoBar();
     scheduleAutoSave();
     pushUndoSnapshot();
-    renderEditorPreviewContent();
+    if (isWysiwygMode()) renderWysiwygEditor(true);
     showToast('已删除分割线');
   }
 
@@ -1942,7 +2155,7 @@
         pushUndoSnapshot();
         updateEditorInfoBar();
         flushEditorSave(false);
-        if (ui.editorPreviewMode) renderEditorPreviewContent();
+        if (isWysiwygMode()) renderWysiwygEditor(true);
         if (ui.findOpen) updateEditorFindMatches(false);
         closeModal();
         showToast('已恢复历史版本（当前版本已备份）');
@@ -2707,12 +2920,7 @@
     let cursor = 0;
     for (let i = 0; i < cursorLine; i++) cursor += lines[i].length + 1;
     applyEditorBodyEdit(next, cursor);
-    if (ui.editorPreviewMode) {
-      const wrap = document.querySelector('.editor-body-wrap');
-      const prevScroll = wrap ? wrap.scrollTop : 0;
-      renderEditorPreviewContent();
-      if (wrap) wrap.scrollTop = prevScroll;
-    }
+    if (isWysiwygMode()) renderWysiwygEditor(true);
     return true;
   }
 
@@ -3095,10 +3303,13 @@
         closeModal();
         if (isEdit) {
           if (replaceChartBlockLines(options.start, options.end, blockText)) showToast('图表已更新');
+        } else if (isWysiwygMode()) {
+          insertWysBlock(blockText);
+          showToast('已插入图表，点按图表可修改');
         } else {
           insertChartAtCursor(blockText);
           $('editorBody').focus();
-          showToast('已插入图表，切换到阅读视图可查看，点按图表可修改');
+          showToast('已插入图表，点按图表可修改');
         }
       };
     };
@@ -3224,7 +3435,7 @@
     const backlinks = computeBacklinks(current);
     const head = `<div class="md-backlinks-head">反向链接<span class="md-backlinks-count">${backlinks.length}</span></div>`;
     if (!backlinks.length) {
-      return `<section class="md-backlinks">${head}<p class="md-backlinks-empty">暂无其他笔记链接到这里。在别的笔记里写 [[${escapeHtml(noteDisplayTitle(current))}]] 即可建立双链。</p></section>`;
+      return ''; // 无反向链接时不占版面，保持界面简洁
     }
     const items = backlinks.map(note => {
       const folder = note.zone === 'private' ? '私密便签' : (B.getBaseName(note.folderPath || '') || '默认');
@@ -3304,6 +3515,17 @@
   }
 
   function insertTextAtCursor(text) {
+    if (isWysiwygMode()) {
+      const wta = $('wysEditTextarea');
+      if (wta && ui.wysEditIdx !== -1) {
+        wta.setRangeText(text, wta.selectionStart, wta.selectionEnd, 'end');
+        onWysTextareaInput(wta);
+        wta.focus();
+      } else {
+        insertWysBlock(text);
+      }
+      return;
+    }
     const ta = $('editorBody');
     const start = ta.selectionStart;
     const end = ta.selectionEnd;
@@ -3323,7 +3545,7 @@
         </div>
         <input class="chart-form-input chart-form-title" id="wikiPickerSearch" placeholder="搜索笔记标题，或输入新标题…" autocomplete="off">
         <div class="wiki-picker-list" id="wikiPickerList"></div>
-        <p class="chart-form-tip">点选已有笔记插入 [[标题]]；输入不存在的标题可新建链接，之后在阅读视图点它即可建笔记。</p>
+        <p class="chart-form-tip">点选已有笔记插入 [[标题]]；输入不存在的标题可新建链接，之后点它即可建笔记。</p>
       </div>`
     );
     const renderList = () => {
@@ -3354,7 +3576,7 @@
           const title = btn.getAttribute('data-wiki-pick');
           closeModal();
           insertTextAtCursor(`[[${title}]]`);
-          $('editorBody').focus();
+          if (!isWysiwygMode()) $('editorBody').focus();
         };
       });
       const newBtn = $('wikiPickerList').querySelector('[data-wiki-new]');
@@ -3364,7 +3586,7 @@
           if (!title) return;
           closeModal();
           insertTextAtCursor(`[[${title}]]`);
-          $('editorBody').focus();
+          if (!isWysiwygMode()) $('editorBody').focus();
         };
       }
     };
@@ -3675,7 +3897,7 @@
       const first = parsed.cards[0] || ['', ''];
       return titleHtml
         + `<div class="md-flash-progress">共 ${parsed.cards.length} 张 · 预览第 1 张正面</div>`
-        + `<div class="md-flash-card"><span class="md-flash-side">正面</span><div class="md-flash-text">${escapeHtml(first[0])}</div><span class="md-flash-hint">阅读视图中点卡片翻面</span></div>`;
+        + `<div class="md-flash-card"><span class="md-flash-side">正面</span><div class="md-flash-text">${escapeHtml(first[0])}</div><span class="md-flash-hint">点卡片翻面</span></div>`;
     }
     const session = getFlashSession(options.blockKey || 'flash', parsed);
     if (session.finished) {
@@ -3754,10 +3976,7 @@
       next.mastered = session.mastered.slice();
       ui.flashSessions[blockKey] = next;
     }
-    const wrap = document.querySelector('.editor-body-wrap');
-    const prevScroll = wrap ? wrap.scrollTop : 0;
-    renderEditorPreviewContent();
-    if (wrap) wrap.scrollTop = prevScroll;
+    if (isWysiwygMode()) renderWysiwygEditor(true);
   }
 
   function openFlashcardEditor(opts) {
@@ -3883,10 +4102,13 @@
         closeModal();
         if (isEdit) {
           if (replaceChartBlockLines(options.start, options.end, blockText)) showToast('闪卡已更新');
+        } else if (isWysiwygMode()) {
+          insertWysBlock(blockText);
+          showToast('已插入闪卡，点卡片即可翻卡练习');
         } else {
           insertChartAtCursor(blockText);
           $('editorBody').focus();
-          showToast('已插入闪卡，切换到阅读视图即可翻卡练习');
+          showToast('已插入闪卡，点卡片即可翻卡练习');
         }
       };
       updatePreview();
@@ -3900,10 +4122,12 @@
     openFlashcardEditor({ mode: 'insert' });
   }
 
-  function renderMarkdownPreview(title, content) {
+  function renderMarkdownPreview(title, content, opts) {
+    const bare = !!(opts && opts.bare);
+    const lineOff = (opts && opts.lineOffset) || 0;
     const lines = String(content || '').split(/\r?\n/);
     const html = [];
-    if (String(title || '').trim()) {
+    if (!bare && String(title || '').trim()) {
       html.push(`<h1 class="md-preview-title md-copy-block" data-raw-title="1">${escapeHtml(title.trim())}</h1>`);
     }
     let i = 0;
@@ -3930,11 +4154,11 @@
         const parsedChart = parseChartBlock(fenceLang, codeLines);
         const parsedFlash = parsedChart ? null : parseFlashcardBlock(fenceLang, codeLines);
         if (parsedChart) {
-          html.push(renderChartBlockHtml(parsedChart, start, end));
+          html.push(renderChartBlockHtml(parsedChart, start + lineOff, end + lineOff));
         } else if (parsedFlash) {
-          html.push(renderFlashcardBlockHtml(parsedFlash, start, end));
+          html.push(renderFlashcardBlockHtml(parsedFlash, start + lineOff, end + lineOff));
         } else {
-          html.push(`<pre class="md-code-block md-copy-block" data-raw-start="${start}" data-raw-end="${end}"><code>${escapeHtml(codeLines.join('\n'))}</code></pre>`);
+          html.push(`<pre class="md-code-block md-copy-block" data-raw-start="${start + lineOff}" data-raw-end="${end + lineOff}"><code>${escapeHtml(codeLines.join('\n'))}</code></pre>`);
         }
         continue;
       }
@@ -3943,7 +4167,7 @@
       const hm = line.match(/^(#{1,6})\s+(.+?)\s*#*\s*$/);
       if (hm) {
         const lvl = hm[1].length;
-        html.push(`<h${lvl} class="md-copy-block" data-line-idx="${i}" data-raw-start="${i}" data-raw-end="${i}">${renderInlineMarkdown(hm[2])}</h${lvl}>`);
+        html.push(`<h${lvl} class="md-copy-block" data-line-idx="${i + lineOff}" data-raw-start="${i + lineOff}" data-raw-end="${i + lineOff}">${renderInlineMarkdown(hm[2])}</h${lvl}>`);
         i++;
         continue;
       }
@@ -3951,7 +4175,7 @@
       // 水平分隔线（实线 / 虚线 / 波浪线 / 双线）
       const hrStyle = detectHrStyle(trimmed);
       if (hrStyle) {
-        html.push(`<div class="md-hr md-hr-${hrStyle} md-copy-block" data-raw-start="${i}" data-raw-end="${i}" data-hr-line="1" role="separator"><span class="md-hr-ornament"></span></div>`);
+        html.push(`<div class="md-hr md-hr-${hrStyle} md-copy-block" data-raw-start="${i + lineOff}" data-raw-end="${i + lineOff}" data-hr-line="1" role="separator"><span class="md-hr-ornament"></span></div>`);
         i++;
         continue;
       }
@@ -3971,7 +4195,7 @@
         const tbody = rows.length
           ? `<tbody>${rows.map(r => `<tr>${headers.map((_, ci) => `<td>${renderInlineMarkdown(r[ci] || '')}</td>`).join('')}</tr>`).join('')}</tbody>`
           : '';
-        html.push(`<div class="md-table-wrap md-copy-block" data-raw-start="${start}" data-raw-end="${end}"><table class="md-table">${thead}${tbody}</table></div>`);
+        html.push(`<div class="md-table-wrap md-copy-block" data-raw-start="${start + lineOff}" data-raw-end="${end + lineOff}"><table class="md-table">${thead}${tbody}</table></div>`);
         continue;
       }
 
@@ -3984,7 +4208,7 @@
           i++;
         }
         const end = i - 1;
-        html.push(`<blockquote class="md-quote md-copy-block" data-raw-start="${start}" data-raw-end="${end}">${qLines.map(renderInlineMarkdown).join('<br>')}</blockquote>`);
+        html.push(`<blockquote class="md-quote md-copy-block" data-raw-start="${start + lineOff}" data-raw-end="${end + lineOff}">${qLines.map(renderInlineMarkdown).join('<br>')}</blockquote>`);
         continue;
       }
 
@@ -3994,8 +4218,8 @@
         while (i < lines.length && /^\s*[-*+]\s+\[[ xX]\]\s+/.test(lines[i])) {
           const tm = lines[i].match(/^\s*[-*+]\s+\[([ xX])\]\s+(.*)$/);
           const checked = tm[1].toLowerCase() === 'x';
-          items.push(`<li class="md-task-item md-copy-block ${checked ? 'checked' : ''}" data-raw-start="${i}" data-raw-end="${i}">
-            <input type="checkbox" class="md-task-cb" data-line-idx="${i}" ${checked ? 'checked' : ''} aria-label="切换待办状态">
+          items.push(`<li class="md-task-item md-copy-block ${checked ? 'checked' : ''}" data-raw-start="${i + lineOff}" data-raw-end="${i + lineOff}">
+            <input type="checkbox" class="md-task-cb" data-line-idx="${i + lineOff}" ${checked ? 'checked' : ''} aria-label="切换待办状态">
             <span class="md-task-text">${renderInlineMarkdown(tm[2])}</span>
           </li>`);
           i++;
@@ -4012,7 +4236,7 @@
           items.push(`<li>${renderInlineMarkdown(lines[i].replace(/^\s*[-*+•]\s+/, ''))}</li>`);
           i++;
         }
-        html.push(`<ul class="md-list md-copy-block" data-raw-start="${start}" data-raw-end="${i - 1}">${items.join('')}</ul>`);
+        html.push(`<ul class="md-list md-copy-block" data-raw-start="${start + lineOff}" data-raw-end="${i - 1 + lineOff}">${items.join('')}</ul>`);
         continue;
       }
 
@@ -4024,7 +4248,7 @@
           items.push(`<li>${renderInlineMarkdown(lines[i].replace(/^\s*\d+[.)]\s+/, ''))}</li>`);
           i++;
         }
-        html.push(`<ol class="md-list md-copy-block" data-raw-start="${start}" data-raw-end="${i - 1}">${items.join('')}</ol>`);
+        html.push(`<ol class="md-list md-copy-block" data-raw-start="${start + lineOff}" data-raw-end="${i - 1 + lineOff}">${items.join('')}</ol>`);
         continue;
       }
 
@@ -4049,54 +4273,382 @@
         pLines.push(lines[i]);
         i++;
       }
-      html.push(`<p class="md-copy-block" data-raw-start="${start}" data-raw-end="${i - 1}">${pLines.map(renderInlineMarkdown).join('<br>')}</p>`);
+      html.push(`<p class="md-copy-block" data-raw-start="${start + lineOff}" data-raw-end="${i - 1 + lineOff}">${pLines.map(renderInlineMarkdown).join('<br>')}</p>`);
     }
 
     if (!html.length) {
-      html.push('<p style="color:var(--text-muted)">（空内容，点击右上角图标返回纯文本编辑）</p>');
-    } else {
+      if (!bare) html.push('<p style="color:var(--text-muted)">（空内容）</p>');
+    } else if (!bare) {
       html.push(renderBacklinksHtml());
-      html.push('<div class="md-preview-hint">长按任意段落可复制纯文本（自动剔除 Markdown 符号）· 点按图表/闪卡可修改 · 点双链跳转笔记</div>');
     }
     return html.join('');
   }
 
   function renderEditorPreviewContent() {
-    $('editorPreview').innerHTML = renderMarkdownPreview($('editorTitle').value, $('editorBody').value);
+    // 统一界面：不再有独立阅读模式，渲染即所见即所得编辑区
+    if (isWysiwygMode()) renderWysiwygEditor(true);
   }
 
-  function toggleEditorPreview(forceState) {
-    const next = typeof forceState === 'boolean' ? forceState : !ui.editorPreviewMode;
-    ui.editorPreviewMode = next;
-    const btn = $('btnEditorPreview');
-    const titleEl = $('editorTitle');
-    const bodyBox = $('editorTextareaBox');
-    const previewEl = $('editorPreview');
-    const toolBar = $('editorToolBar');
+  function toggleEditorPreview() {
+    // 兼容旧调用：阅读/编辑已统一，始终显示当前编辑模式（所见即所得或纯文本）
+    applyEditorModeUi();
+  }
 
-    if (next) {
-      flushEditorSave(false);
-      closeEditorFindBar();
-      renderEditorPreviewContent();
-      titleEl.classList.add('hidden');
-      bodyBox.classList.add('hidden');
-      previewEl.classList.remove('hidden');
-      if (toolBar) toolBar.classList.add('hidden');
-      btn.classList.add('active');
-      btn.innerHTML = renderUiIcon('edit', 18);
-      btn.setAttribute('aria-label', '返回纯文本编辑');
-      $('btnEditorUndo').disabled = true;
-      $('btnEditorRedo').disabled = true;
-    } else {
-      titleEl.classList.remove('hidden');
-      bodyBox.classList.remove('hidden');
-      previewEl.classList.add('hidden');
-      if (toolBar) toolBar.classList.remove('hidden');
-      btn.classList.remove('active');
-      btn.innerHTML = renderUiIcon('eye', 18);
-      btn.setAttribute('aria-label', '纯净阅读视图');
-      updateUndoRedoButtons();
+  // ===== v1.13.0 所见即所得编辑：统一阅读/编辑界面，点按文字块编辑，图表在渲染状态直接修改 =====
+  // 分块模型：正文按块切分（围栏块/分割线/标题/表格/引用/列表/段落/空行），每块保留原文，
+  // 未编辑时 joinNoteBlocks(segmentNoteBlocks(x)) 与 x 逐字一致；编辑一块不影响其他块原文。
+  function segmentNoteBlocks(content) {
+    const lines = String(content == null ? '' : content).split('\n');
+    const segs = [];
+    const push = (type, start, end) => {
+      segs.push({ type, startLine: start, endLine: end, raw: lines.slice(start, end + 1).join('\n') });
+    };
+    const isSpecialStart = (idx) => {
+      const l = lines[idx];
+      const t = l.trim();
+      return /^```/.test(t) || /^(#{1,6})\s+/.test(l) || isHrLine(l)
+        || /^\s*>/.test(l) || /^\s*[-*+•]\s+/.test(l) || /^\s*\d+[.)]\s+/.test(l)
+        || (l.includes('|') && idx + 1 < lines.length && isTableSeparatorLine(lines[idx + 1]));
+    };
+    let i = 0;
+    while (i < lines.length) {
+      const line = lines[i];
+      const trimmed = line.trim();
+      if (!trimmed) {
+        let j = i;
+        while (j < lines.length && !lines[j].trim()) j++;
+        push('blank', i, j - 1);
+        i = j;
+        continue;
+      }
+      if (/^```/.test(trimmed)) {
+        const lang = (trimmed.match(/^```\s*([A-Za-z]+)?/) || [])[1] || '';
+        let j = i + 1;
+        while (j < lines.length && !/^```/.test(lines[j].trim())) j++;
+        const closed = j < lines.length;
+        const inner = lines.slice(i + 1, closed ? j : lines.length);
+        const end = closed ? j : lines.length - 1;
+        let type = 'code';
+        if (parseChartBlock(lang, inner)) type = 'chart';
+        else if (parseFlashcardBlock(lang, inner)) type = 'flashcard';
+        push(type, i, end);
+        i = closed ? j + 1 : lines.length;
+        continue;
+      }
+      if (/^(#{1,6})\s+/.test(line)) { push('heading', i, i); i++; continue; }
+      if (isHrLine(line)) { push('divider', i, i); i++; continue; }
+      if (line.includes('|') && i + 1 < lines.length && isTableSeparatorLine(lines[i + 1])) {
+        let j = i + 2;
+        while (j < lines.length && lines[j].trim() && lines[j].includes('|')) j++;
+        push('table', i, j - 1);
+        i = j;
+        continue;
+      }
+      if (/^\s*>/.test(line)) {
+        let j = i;
+        while (j < lines.length && /^\s*>/.test(lines[j])) j++;
+        push('quote', i, j - 1);
+        i = j;
+        continue;
+      }
+      if (/^\s*[-*+]\s+\[[ xX]\]\s+/.test(line)) {
+        let j = i;
+        while (j < lines.length && /^\s*[-*+]\s+\[[ xX]\]\s+/.test(lines[j])) j++;
+        push('task', i, j - 1);
+        i = j;
+        continue;
+      }
+      if (/^\s*[-*+•]\s+/.test(line)) {
+        let j = i;
+        while (j < lines.length && /^\s*[-*+•]\s+/.test(lines[j]) && !/^\s*[-*+]\s+\[[ xX]\]\s+/.test(lines[j])) j++;
+        push('list', i, j - 1);
+        i = j;
+        continue;
+      }
+      if (/^\s*\d+[.)]\s+/.test(line)) {
+        let j = i;
+        while (j < lines.length && /^\s*\d+[.)]\s+/.test(lines[j])) j++;
+        push('list', i, j - 1);
+        i = j;
+        continue;
+      }
+      let j = i;
+      while (j < lines.length && lines[j].trim() && !isSpecialStart(j)) j++;
+      if (j === i) j++;
+      push('paragraph', i, j - 1);
+      i = j;
     }
+    return segs;
+  }
+
+  function joinNoteBlocks(segs) {
+    return segs.map(s => s.raw).join('\n');
+  }
+
+  function isWysiwygMode() {
+    return ui.editorMode !== 'raw';
+  }
+
+  function wysEditingHtml(segIdx, draft) {
+    return `<div class="wys-block wys-editing" data-seg-idx="${segIdx}">
+      <textarea class="wys-edit-textarea" id="wysEditTextarea" placeholder="输入内容，支持 Markdown（# 标题、**加粗**、- 列表）…" autocomplete="off">${escapeHtml(draft)}</textarea>
+      <div class="wys-edit-actions">
+        <button type="button" class="pill-action-btn danger wys-act-btn" data-wys-act="delete">删除此块</button>
+        <span class="chart-form-spacer"></span>
+        <button type="button" class="pill-action-btn wys-act-btn" data-wys-act="cancel">取消</button>
+        <button type="button" class="pill-action-btn primary wys-act-btn" data-wys-act="done">完成</button>
+      </div>
+    </div>`;
+  }
+
+  function renderWysiwygEditor(preserveScroll) {
+    const el = $('editorWysiwyg');
+    if (!el) return;
+    const wrap = document.querySelector('.editor-body-wrap');
+    const prevScroll = preserveScroll && wrap ? wrap.scrollTop : 0;
+    const segs = segmentNoteBlocks($('editorBody').value);
+    const hasContent = segs.some(s => s.type !== 'blank');
+    const html = [];
+    const virtualHtml = () => wysEditingHtml(-2, ui.wysDraft || '');
+    if (ui.wysEditIdx === -2 && ui.wysInsertAfterIdx < 0) html.push(virtualHtml());
+    if (!hasContent && ui.wysEditIdx !== -2) {
+      html.push('<div class="wys-placeholder" data-wys-placeholder="1">点按开始记录…</div>');
+    } else {
+      segs.forEach((seg, idx) => {
+        if (ui.wysEditIdx === idx) {
+          html.push(wysEditingHtml(idx, ui.wysDraft != null ? ui.wysDraft : seg.raw));
+        } else if (seg.type === 'blank') {
+          if (hasContent) html.push(`<div class="wys-blank" data-seg-idx="${idx}" data-seg-type="blank" aria-hidden="true"></div>`);
+        } else {
+          const inner = renderMarkdownPreview('', seg.raw, { bare: true, lineOffset: seg.startLine });
+          html.push(`<div class="wys-block wys-type-${seg.type}${idx === ui.wysSelectedIdx ? ' wys-selected' : ''}" data-seg-idx="${idx}" data-seg-type="${seg.type}">${inner || `<pre class="md-code-block"><code>${escapeHtml(seg.raw)}</code></pre>`}</div>`);
+        }
+        if (ui.wysEditIdx === -2 && ui.wysInsertAfterIdx === idx) html.push(virtualHtml());
+      });
+    }
+    html.push('<button type="button" class="wys-add-btn" data-wys-add="1">＋ 添加段落</button>');
+    if (ui.activeNote && !ui.activeNote.isDraft) {
+      html.push(renderBacklinksHtml());
+    }
+    el.innerHTML = html.join('');
+    if (preserveScroll && wrap) wrap.scrollTop = prevScroll;
+    const ta = $('wysEditTextarea');
+    if (ta) {
+      autoGrowWysTextarea(ta);
+      if (ui.wysFocusPending) {
+        ui.wysFocusPending = false;
+        setTimeout(() => {
+          ta.focus();
+          const pos = ta.value.length;
+          try { ta.setSelectionRange(pos, pos); } catch (_) {}
+          ta.scrollIntoView({ behavior: 'smooth', block: 'center' });
+        }, 60);
+      }
+    }
+  }
+
+  function autoGrowWysTextarea(ta) {
+    if (!ta) return;
+    ta.style.height = 'auto';
+    ta.style.height = `${Math.max(56, ta.scrollHeight + 4)}px`;
+  }
+
+  function applyEditorModeUi() {
+    ui.editorPreviewMode = false;
+    const wys = isWysiwygMode();
+    $('editorTitle').classList.remove('hidden');
+    $('editorPreview').classList.add('hidden');
+    $('editorTextareaBox').classList.toggle('hidden', wys);
+    $('editorWysiwyg').classList.toggle('hidden', !wys);
+    const toolBar = $('editorToolBar');
+    if (toolBar) toolBar.classList.remove('hidden');
+    if (wys) renderWysiwygEditor(true);
+    updateUndoRedoButtons();
+  }
+
+  function setEditorMode(mode) {
+    commitWysEdit();
+    ui.editorMode = mode === 'raw' ? 'raw' : 'wysiwyg';
+    try { localStorage.setItem('mdnotes_editor_mode', ui.editorMode); } catch (_) {}
+    applyEditorModeUi();
+    showToast(ui.editorMode === 'raw' ? '已切换到纯文本编辑（Markdown 源码）' : '已切换到所见即所得编辑');
+    if (ui.editorMode === 'raw') setTimeout(() => $('editorBody').focus(), 60);
+  }
+
+  function startWysEdit(idx) {
+    if (ui.wysEditIdx === idx) return;
+    commitWysEdit();
+    const segs = segmentNoteBlocks($('editorBody').value);
+    const seg = segs[idx];
+    if (!seg) return;
+    ui.wysEditIdx = idx;
+    ui.wysSelectedIdx = idx;
+    ui.wysEditOriginal = seg.raw;
+    ui.wysDraft = seg.type === 'blank' ? '' : seg.raw;
+    ui.wysFocusPending = true;
+    renderWysiwygEditor(true);
+  }
+
+  function startWysNewParagraph(afterIdx, initialDraft) {
+    commitWysEdit();
+    ui.wysEditIdx = -2;
+    ui.wysInsertAfterIdx = afterIdx;
+    ui.wysEditOriginal = '';
+    ui.wysDraft = initialDraft || '';
+    ui.wysFocusPending = true;
+    renderWysiwygEditor(true);
+  }
+
+  function wysRemoveSegment(segs, idx) {
+    const next = segs.slice();
+    next.splice(idx, 1);
+    if (idx < next.length && next[idx].type === 'blank') next.splice(idx, 1);
+    else if (idx > 0 && next[idx - 1] && next[idx - 1].type === 'blank') next.splice(idx - 1, 1);
+    return next;
+  }
+
+  function commitWysEdit() {
+    if (ui.wysEditIdx === -1 || ui.wysCommitting) return;
+    const ta = $('wysEditTextarea');
+    const draft = ta ? ta.value : (ui.wysDraft || '');
+    ui.wysCommitting = true;
+    try {
+      if (ui.wysEditIdx === -2) {
+        const afterIdx = ui.wysInsertAfterIdx;
+        ui.wysEditIdx = -1;
+        ui.wysDraft = null;
+        if (draft.trim()) {
+          const segs = segmentNoteBlocks($('editorBody').value);
+          const hasContent = segs.some(s => s.type !== 'blank');
+          let nextSegs;
+          let newIdx;
+          if (!hasContent) {
+            nextSegs = [{ type: 'paragraph', raw: draft.replace(/\n+$/, '') }];
+            newIdx = 0;
+          } else if (afterIdx < 0) {
+            nextSegs = [{ type: 'paragraph', raw: draft.replace(/\n+$/, '') }, { type: 'blank', raw: '' }, ...segs];
+            newIdx = 0;
+          } else {
+            const at = Math.min(afterIdx, segs.length - 1);
+            nextSegs = segs.slice();
+            nextSegs.splice(at + 1, 0, { type: 'blank', raw: '' }, { type: 'paragraph', raw: draft.replace(/\n+$/, '') });
+            newIdx = at + 2;
+          }
+          ui.wysSelectedIdx = newIdx;
+          applyEditorBodyEdit(joinNoteBlocks(nextSegs), 0);
+        }
+        renderWysiwygEditor(true);
+        return;
+      }
+      const idx = ui.wysEditIdx;
+      const original = ui.wysEditOriginal;
+      ui.wysEditIdx = -1;
+      ui.wysDraft = null;
+      if (draft === original) {
+        renderWysiwygEditor(true);
+        return;
+      }
+      const segs = segmentNoteBlocks($('editorBody').value);
+      if (!segs[idx]) { renderWysiwygEditor(true); return; }
+      let nextSegs;
+      if (!draft.trim()) {
+        nextSegs = wysRemoveSegment(segs, idx);
+        ui.wysSelectedIdx = Math.max(0, idx - 1);
+      } else if (segs[idx].type === 'blank') {
+        const text = draft.replace(/\n+$/, '');
+        const parts = [];
+        if (idx > 0) parts.push({ type: 'blank', raw: '' });
+        parts.push({ type: 'paragraph', raw: text });
+        if (idx < segs.length - 1) parts.push({ type: 'blank', raw: '' });
+        nextSegs = segs.slice();
+        nextSegs.splice(idx, 1, ...parts);
+        ui.wysSelectedIdx = idx + (idx > 0 ? 1 : 0);
+      } else {
+        nextSegs = segs.slice();
+        nextSegs[idx] = { ...segs[idx], raw: draft.replace(/\n+$/, '') };
+        ui.wysSelectedIdx = idx;
+      }
+      applyEditorBodyEdit(joinNoteBlocks(nextSegs), 0);
+      renderWysiwygEditor(true);
+    } finally {
+      ui.wysCommitting = false;
+    }
+  }
+
+  function cancelWysEdit() {
+    if (ui.wysEditIdx === -1) return;
+    if (ui.wysEditIdx >= 0) {
+      const segs = segmentNoteBlocks($('editorBody').value);
+      if (segs[ui.wysEditIdx]) {
+        segs[ui.wysEditIdx] = { ...segs[ui.wysEditIdx], raw: ui.wysEditOriginal };
+        $('editorBody').value = joinNoteBlocks(segs);
+        if (ui.activeNote) ui.activeNote.content = $('editorBody').value;
+        updateEditorInfoBar();
+        scheduleAutoSave();
+      }
+    }
+    ui.wysEditIdx = -1;
+    ui.wysDraft = null;
+    renderWysiwygEditor(true);
+  }
+
+  function deleteWysBlock(idx) {
+    const segs = segmentNoteBlocks($('editorBody').value);
+    if (!segs[idx]) return;
+    ui.wysEditIdx = -1;
+    ui.wysDraft = null;
+    const nextSegs = wysRemoveSegment(segs, idx);
+    ui.wysSelectedIdx = Math.max(0, idx - 1);
+    applyEditorBodyEdit(joinNoteBlocks(nextSegs), 0);
+    renderWysiwygEditor(true);
+    showToast('已删除此块（可撤销）');
+  }
+
+  function insertWysBlock(blockText) {
+    commitWysEdit();
+    const segs = segmentNoteBlocks($('editorBody').value);
+    const hasContent = segs.some(s => s.type !== 'blank');
+    let nextSegs;
+    let newIdx;
+    if (!hasContent) {
+      nextSegs = [{ type: 'chart', raw: blockText }, { type: 'blank', raw: '' }];
+      newIdx = 0;
+    } else {
+      let idx = ui.wysSelectedIdx;
+      if (idx < 0 || idx >= segs.length) idx = segs.length - 1;
+      while (idx > 0 && segs[idx].type === 'blank') idx--;
+      nextSegs = segs.slice();
+      nextSegs.splice(idx + 1, 0, { type: 'blank', raw: '' }, { type: 'chart', raw: blockText });
+      newIdx = idx + 2;
+    }
+    ui.wysSelectedIdx = newIdx;
+    applyEditorBodyEdit(joinNoteBlocks(nextSegs), 0);
+    renderWysiwygEditor(true);
+    setTimeout(() => {
+      const el = $('editorWysiwyg').querySelector(`[data-seg-idx="${newIdx}"]`);
+      if (el) el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    }, 60);
+  }
+
+  function onWysTextareaInput(ta) {
+    if (ui.listMode === 'number') {
+      const r = renumberWithCursor(ta.value, ta.selectionStart);
+      if (r.text !== ta.value) {
+        ta.value = r.text;
+        try { ta.setSelectionRange(r.pos, r.pos); } catch (_) {}
+      }
+    }
+    autoGrowWysTextarea(ta);
+    ui.wysDraft = ta.value;
+    if (ui.wysEditIdx < 0) return; // 虚拟新段落提交时才写入正文
+    const segs = segmentNoteBlocks($('editorBody').value);
+    if (!segs[ui.wysEditIdx]) return;
+    segs[ui.wysEditIdx] = { ...segs[ui.wysEditIdx], raw: ta.value };
+    $('editorBody').value = joinNoteBlocks(segs);
+    if (ui.activeNote) ui.activeNote.content = $('editorBody').value;
+    maybeTakeInitialHistorySnapshot();
+    updateEditorInfoBar();
+    scheduleAutoSave();
   }
 
   function openParagraphCopySheet(blockEl) {
@@ -4165,7 +4717,7 @@
 
   function openEditorFindBar(showReplace = true) {
     if (!ui.activeNote) return;
-    if (ui.editorPreviewMode) toggleEditorPreview(false);
+    if (isWysiwygMode()) setEditorMode('raw');
     ui.findOpen = true;
     ui.findReplaceVisible = !!showReplace;
     $('editorFindBar').classList.remove('hidden');
@@ -4341,8 +4893,8 @@
 
   function jumpToOutlineItem(item) {
     if (!item) return;
-    if (ui.editorPreviewMode) {
-      const el = $('editorPreview').querySelector(`[data-line-idx="${item.lineIdx}"]`);
+    if (isWysiwygMode()) {
+      const el = $('editorWysiwyg').querySelector(`[data-line-idx="${item.lineIdx}"]`);
       if (el) {
         el.scrollIntoView({ behavior: 'smooth', block: 'start' });
         el.classList.remove('md-jump-flash');
@@ -6052,6 +6604,12 @@
         onClick: () => openOutlineModal()
       },
       {
+        id: 'edModeToggle',
+        icon: 'edit',
+        label: isWysiwygMode() ? '纯文本编辑（Markdown 源码）' : '所见即所得编辑',
+        onClick: () => setEditorMode(isWysiwygMode() ? 'raw' : 'wysiwyg')
+      },
+      {
         id: 'edHistory',
         icon: 'history',
         label: '历史版本',
@@ -7315,13 +7873,12 @@
 
     // 编辑页
     $('btnEditorBack').onclick = closeEditor;
-    $('btnEditorPreview').onclick = () => toggleEditorPreview();
     $('btnEditorUndo').onclick = performUndo;
     $('btnEditorRedo').onclick = performRedo;
     $('btnEditorShare').onclick = openEditorShareSheet;
     $('btnEditorMore').onclick = openEditorMoreMenu;
     $('btnEditorFolderPick').onclick = pickFolderForActiveEditor;
-    $('btnEditorHr').onclick = openDividerStyleSheet;
+    $('btnEditorHr').onclick = () => openDividerStyleSheet();
     if ($('btnEditorChart')) $('btnEditorChart').onclick = openInsertChartEditor;
     if ($('btnEditorWiki')) $('btnEditorWiki').onclick = openWikiLinkPicker;
     if ($('btnEditorFlash')) $('btnEditorFlash').onclick = openInsertFlashcardEditor;
@@ -7332,6 +7889,16 @@
     $('btnEditorNumber').onclick = () => toggleEditorListMode('number');
     $('editorBody').addEventListener('keydown', e => {
       if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) handleEditorListNewline(e);
+      if (e.key === 'Backspace' && !e.isComposing && !isWysiwygMode()) {
+        const ta = $('editorBody');
+        if (ta.selectionStart === ta.selectionEnd) {
+          const res = removeListMarkerAt(ta.value, ta.selectionStart);
+          if (res) {
+            e.preventDefault();
+            applyEditorBodyEdit(res.text, res.pos);
+          }
+        }
+      }
     });
     $('editorBody').addEventListener('beforeinput', e => {
       if (e.inputType === 'insertLineBreak' || e.inputType === 'insertParagraph') {
@@ -7491,6 +8058,151 @@
       if (chartBlock) openEditChartAtBlock(chartBlock);
     });
 
+    // 所见即所得编辑区：点文字块编辑、点图表修改、点双链跳转、分割线点按换样式
+    const wysEl = $('editorWysiwyg');
+    if (wysEl) {
+      wysEl.addEventListener('click', e => {
+        if (Date.now() - (ui.previewLongPressAt || 0) < 700) return;
+        if (e.target.closest('.md-task-cb')) return;
+        const actBtn = e.target.closest('[data-wys-act]');
+        if (actBtn) {
+          const act = actBtn.getAttribute('data-wys-act');
+          if (act === 'done') commitWysEdit();
+          else if (act === 'cancel') cancelWysEdit();
+          else if (act === 'delete') {
+            if (ui.wysEditIdx === -2) { ui.wysEditIdx = -1; ui.wysDraft = null; renderWysiwygEditor(true); }
+            else if (ui.wysEditIdx >= 0) deleteWysBlock(ui.wysEditIdx);
+          }
+          return;
+        }
+        if (e.target.closest('#wysEditTextarea')) return;
+        const blockEl = e.target.closest('[data-seg-idx]');
+        const segIdx = blockEl ? Number(blockEl.getAttribute('data-seg-idx')) : -1;
+        const wikiLink = e.target.closest('[data-wiki-target]');
+        const backlink = e.target.closest('[data-backlink-id]');
+        const flashBtn = e.target.closest('[data-flash-action]');
+        const treeToggle = e.target.closest('[data-tree-toggle]');
+        const heatCell = e.target.closest('[data-heat-day]');
+        const isAdd = !!e.target.closest('[data-wys-add]');
+        const isPlaceholder = !!e.target.closest('[data-wys-placeholder]');
+        // 先提交正在编辑的块，再按块序号在新渲染中定位目标（行号可能已变化）
+        if (ui.wysEditIdx !== -1) commitWysEdit();
+        if (isAdd) {
+          const segs = segmentNoteBlocks($('editorBody').value);
+          let after = segs.length - 1;
+          while (after > 0 && segs[after].type === 'blank') after--;
+          startWysNewParagraph(segs.some(s => s.type !== 'blank') ? after : -1);
+          return;
+        }
+        if (isPlaceholder) { startWysNewParagraph(-1); return; }
+        if (wikiLink) { openWikiTarget(wikiLink.getAttribute('data-wiki-target')); return; }
+        if (backlink) { jumpToNote(backlink.getAttribute('data-backlink-id'), true); return; }
+        if (segIdx < 0) return;
+        ui.wysSelectedIdx = segIdx;
+        const segs = segmentNoteBlocks($('editorBody').value);
+        const seg = segs[segIdx];
+        if (!seg) return;
+        const freshBlock = wysEl.querySelector(`[data-seg-idx="${segIdx}"]`);
+        if (flashBtn && seg.type === 'flashcard') {
+          const fb = freshBlock ? freshBlock.querySelector('[data-flash-block="1"]') : null;
+          if (fb) handleFlashAction(fb, flashBtn.getAttribute('data-flash-action'));
+          return;
+        }
+        if (seg.type === 'chart') {
+          if (heatCell) {
+            const lines = $('editorBody').value.split(/\r?\n/);
+            const fence = (lines[seg.startLine] || '').trim().match(/^```\s*([A-Za-z]+)?/);
+            const parsed = parseChartBlock(fence ? fence[1] : '', lines.slice(seg.startLine + 1, seg.endLine));
+            if (parsed && parsed.type === 'heatmap') {
+              const day = Number(heatCell.getAttribute('data-heat-day'));
+              const nextLevel = ((parsed.days[day] || 0) + 1) % 4;
+              if (nextLevel === 0) delete parsed.days[day];
+              else parsed.days[day] = nextLevel;
+              replaceChartBlockLines(seg.startLine, seg.endLine, serializeChartBlock({
+                type: 'heatmap', title: parsed.title,
+                heatYearMonth: `${parsed.year}-${String(parsed.month).padStart(2, '0')}`,
+                heatDays: parsed.days
+              }));
+            }
+            return;
+          }
+          if (treeToggle) {
+            const key = `L${seg.startLine}:${treeToggle.getAttribute('data-tree-toggle')}`;
+            ui.chartCollapsed[key] = !ui.chartCollapsed[key];
+            renderWysiwygEditor(true);
+            return;
+          }
+          const cb = freshBlock ? freshBlock.querySelector('[data-chart-block="1"]') : null;
+          if (cb) openEditChartAtBlock(cb);
+          return;
+        }
+        if (seg.type === 'flashcard') {
+          const fb = freshBlock ? freshBlock.querySelector('[data-flash-block="1"]') : null;
+          if (fb) handleFlashAction(fb, 'edit');
+          return;
+        }
+        if (seg.type === 'divider') { openDividerStyleSheet(seg.startLine); return; }
+        startWysEdit(segIdx);
+      });
+      let wysLpTimer = null;
+      let wysLpBlock = null;
+      const clearWysLp = () => { clearTimeout(wysLpTimer); wysLpTimer = null; if (wysLpBlock) { wysLpBlock.classList.remove('pressing'); wysLpBlock = null; } };
+      wysEl.addEventListener('pointerdown', e => {
+        if (e.button !== undefined && e.button !== 0) return;
+        if (e.target.closest('#wysEditTextarea, [data-wys-act], [data-wys-add], .md-task-cb, a, .md-wiki-link, [data-flash-action], [data-chart-block="1"], [data-flash-block="1"]')) return;
+        const block = e.target.closest('.wys-block .md-copy-block, .wys-block .md-hr');
+        if (!block) return;
+        clearWysLp();
+        wysLpBlock = block;
+        block.classList.add('pressing');
+        wysLpTimer = setTimeout(() => {
+          const target = wysLpBlock;
+          ui.previewLongPressAt = Date.now();
+          clearWysLp();
+          if (navigator.vibrate) try { navigator.vibrate(18); } catch (_) {}
+          if (target) openParagraphCopySheet(target);
+        }, 520);
+      });
+      wysEl.addEventListener('pointerup', clearWysLp);
+      wysEl.addEventListener('pointercancel', clearWysLp);
+      wysEl.addEventListener('pointermove', e => { if (wysLpTimer && Math.hypot(e.movementX || 0, e.movementY || 0) > 12) clearWysLp(); });
+      wysEl.addEventListener('change', e => {
+        const cb = e.target.closest('.md-task-cb');
+        if (!cb || !ui.activeNote) return;
+        const idx = Number(cb.getAttribute('data-line-idx'));
+        const lines = $('editorBody').value.split(/\r?\n/);
+        if (Number.isNaN(idx) || idx < 0 || idx >= lines.length) return;
+        const updated = lines[idx].replace(/^(\s*[-*+]\s+\[)[ xX](\])/, `$1${cb.checked ? 'x' : ' '}$2`);
+        if (updated === lines[idx]) return;
+        maybeTakeInitialHistorySnapshot();
+        lines[idx] = updated;
+        applyEditorBodyEdit(lines.join('\n'), 0);
+        renderWysiwygEditor(true);
+      });
+      wysEl.addEventListener('input', e => {
+        if (e.target.id === 'wysEditTextarea') onWysTextareaInput(e.target);
+      });
+      wysEl.addEventListener('focusout', e => {
+        if (e.target.id !== 'wysEditTextarea') return;
+        const rt = e.relatedTarget;
+        if (rt && (wysEl.contains(rt) || rt.closest('#editorToolBar'))) return;
+        setTimeout(() => { if (ui.wysEditIdx !== -1 && document.activeElement !== $('wysEditTextarea')) commitWysEdit(); }, 0);
+      });
+      wysEl.addEventListener('keydown', e => {
+        const ta = e.target;
+        if (!ta || ta.id !== 'wysEditTextarea') return;
+        if (e.key === 'Escape') { e.preventDefault(); cancelWysEdit(); return; }
+        if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) { e.preventDefault(); commitWysEdit(); return; }
+        if (e.key === 'Enter' && !e.shiftKey && !e.isComposing && ui.listMode) {
+          if (handleWysListNewline(ta)) e.preventDefault();
+          return;
+        }
+        if (e.key === 'Backspace' && !e.isComposing) {
+          if (handleWysListBackspace(ta)) e.preventDefault();
+        }
+      });
+    }
+
     // 拆分工作台
     $('btnSplitBack').onclick = closeSplitView;
     $('btnSplitNext').onclick = openSplitConfirmModal;
@@ -7525,7 +8237,7 @@
           return;
         }
         if (!bulletPrefixOf(currentEditorLineRange(text, pos).line)) {
-          const next = text.slice(0, pos) + '• ' + text.slice(pos);
+          const next = text.slice(0, pos) + '- ' + text.slice(pos);
           applyEditorBodyEdit(next, pos + 2);
         }
       } else if (ui.listMode === 'number') {
@@ -7548,6 +8260,15 @@
     const onEditorInput = () => {
       if (!ui.activeNote) return;
       continueListAfterNativeNewline();
+      if (ui.listMode === 'number' && !isWysiwygMode()) {
+        const ta = $('editorBody');
+        const r = renumberWithCursor(ta.value, ta.selectionStart);
+        if (r.text !== ta.value) {
+          ta.value = r.text;
+          try { ta.setSelectionRange(r.pos, r.pos); } catch (_) {}
+          if (ui.activeNote) ui.activeNote.content = ta.value;
+        }
+      }
       maybeTakeInitialHistorySnapshot();
       updateEditorInfoBar();
       scheduleAutoSave();

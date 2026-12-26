@@ -3292,12 +3292,13 @@ html[data-theme="light"] .manager-float-bar {
   position: absolute;
   top: 8px;
   right: 8px;
-  font-size: 11px;
+  font-size: 10.5px;
   font-weight: 600;
   color: var(--accent);
   background: var(--accent-soft);
+  opacity: 0.72;
   border-radius: 999px;
-  padding: 3px 9px;
+  padding: 2px 8px;
   white-space: nowrap;
   pointer-events: none;
 }
@@ -3832,3 +3833,35 @@ button.md-heat-cell { cursor: pointer; }
 .md-flash-finish { text-align: center; padding: 12px 4px 4px; }
 .md-flash-finish-score { font-size: 24px; font-weight: 850; color: var(--accent); }
 .md-flash-finish-note { font-size: 13.5px; color: var(--text-muted); margin: 6px 0 4px; }
+
+/* ===== v1.13.0 所见即所得编辑（统一阅读/编辑界面） ===== */
+.editor-wysiwyg { padding-bottom: 24px; }
+.wys-block { border-radius: 12px; }
+.wys-block.wys-selected { outline: none; }
+.wys-type-paragraph, .wys-type-heading, .wys-type-list, .wys-type-task,
+.wys-type-quote, .wys-type-table, .wys-type-code { cursor: text; }
+.wys-blank { height: 10px; cursor: text; }
+.wys-placeholder {
+  color: var(--text-muted); opacity: 0.75; font-size: var(--editor-body-size);
+  padding: 10px 2px; cursor: text; min-height: 120px;
+}
+.wys-editing {
+  background: var(--surface); border: 1px solid rgba(245, 166, 35, 0.32);
+  border-radius: 16px; padding: 12px; margin: 8px 0;
+}
+.wys-edit-textarea {
+  width: 100%; box-sizing: border-box; border: none; background: transparent;
+  color: var(--text-primary); font-size: var(--editor-body-size); line-height: 1.72;
+  font-family: inherit; resize: none; outline: none; caret-color: var(--accent);
+  min-height: 56px; padding: 0;
+}
+.wys-edit-textarea::placeholder { color: var(--text-muted); opacity: 0.65; }
+.wys-edit-actions { display: flex; align-items: center; gap: 8px; margin-top: 10px; }
+.wys-act-btn { white-space: nowrap; flex-shrink: 0; }
+.wys-add-btn {
+  display: block; margin: 16px auto 6px; padding: 8px 22px;
+  border-radius: 999px; border: none;
+  background: transparent; color: var(--text-muted); font-size: 14px; font-weight: 600;
+  font-family: inherit; cursor: pointer; white-space: nowrap;
+}
+.wys-add-btn:active { background: var(--accent-soft); color: var(--accent); }
