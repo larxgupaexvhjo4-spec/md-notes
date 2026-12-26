@@ -4500,6 +4500,56 @@
     return segs.map(s => s.raw).join('\n');
   }
 
+  // 在指定块之后插入新段落（尾部自动输入/块间空隙输入共用）；空草稿不写入，返回 null。
+  function insertParagraphAfterBlock(segs, afterIdx, draft) {
+    if (!draft || !draft.trim()) return null;
+    const text = draft.replace(/\n+$/, '');
+    const hasContent = segs.some(s => s.type !== 'blank');
+    if (!hasContent) {
+      return { segs: [{ type: 'paragraph', raw: text }], newIdx: 0 };
+    }
+    if (afterIdx < 0) {
+      return { segs: [{ type: 'paragraph', raw: text }, { type: 'blank', raw: '' }, ...segs], newIdx: 0 };
+    }
+    const at = Math.min(afterIdx, segs.length - 1);
+    const nextSegs = segs.slice();
+    nextSegs.splice(at + 1, 0, { type: 'blank', raw: '' }, { type: 'paragraph', raw: text });
+    return { segs: nextSegs, newIdx: at + 2 };
+  }
+
+  // 长按拖动排序：以「非空块 + 其后空行分隔」为单位移动，块原文与分隔空行原样保留。
+  function noteBlockUnits(segs) {
+    const units = [];
+    let pending = [];
+    segs.forEach((seg, idx) => {
+      if (seg.type === 'blank') {
+        if (units.length) units[units.length - 1].segs.push(seg);
+        else pending.push(seg);
+        return;
+      }
+      units.push({ segs: [...pending, seg], segIdx: idx });
+      pending = [];
+    });
+    if (!units.length && pending.length) units.push({ segs: pending, segIdx: -1 });
+    return units;
+  }
+
+  function moveNoteBlock(segs, fromIdx, insertBeforeIdx) {
+    const units = noteBlockUnits(segs);
+    const fromUnit = units.findIndex(u => u.segIdx === fromIdx);
+    if (fromUnit < 0) return segs.slice();
+    let targetUnit = units.length;
+    if (insertBeforeIdx < segs.length) {
+      const found = units.findIndex(u => u.segIdx >= insertBeforeIdx);
+      if (found >= 0) targetUnit = found;
+    }
+    if (targetUnit === fromUnit || targetUnit === fromUnit + 1) return segs.slice();
+    const [moved] = units.splice(fromUnit, 1);
+    if (targetUnit > fromUnit) targetUnit--;
+    units.splice(targetUnit, 0, moved);
+    return units.flatMap(u => u.segs);
+  }
+
   function isWysiwygMode() {
     return ui.editorMode !== 'raw';
   }
@@ -4533,15 +4583,23 @@
         if (ui.wysEditIdx === idx) {
           html.push(wysEditingHtml(idx, ui.wysDraft != null ? ui.wysDraft : seg.raw));
         } else if (seg.type === 'blank') {
-          if (hasContent) html.push(`<div class="wys-blank" data-seg-idx="${idx}" data-seg-type="blank" aria-hidden="true"></div>`);
+          if (hasContent) html.push(`<div class="wys-blank" data-seg-idx="${idx}" data-seg-type="blank" title="点按在此输入"></div>`);
         } else {
           const inner = renderMarkdownPreview('', seg.raw, { bare: true, lineOffset: seg.startLine });
           html.push(`<div class="wys-block wys-type-${seg.type}${idx === ui.wysSelectedIdx ? ' wys-selected' : ''}" data-seg-idx="${idx}" data-seg-type="${seg.type}">${inner || `<pre class="md-code-block"><code>${escapeHtml(seg.raw)}</code></pre>`}</div>`);
         }
         if (ui.wysEditIdx === -2 && ui.wysInsertAfterIdx === idx) html.push(virtualHtml());
+        else if (seg.type !== 'blank' && idx + 1 < segs.length && segs[idx + 1].type !== 'blank' && ui.wysEditIdx !== idx) {
+          html.push(`<div class="wys-gap" data-wys-gap-after="${idx}" title="点按在此输入"></div>`);
+        }
       });
     }
-    html.push('<button type="button" class="wys-add-btn" data-wys-add="1">＋ 添加段落</button>');
+    // 尾部自动输入区：点按图表/最后一块下方的空白直接开始输入，不需要添加按钮
+    const lastNonBlank = segs.reduce((acc, seg, idx) => (seg.type !== 'blank' ? idx : acc), -1);
+    const virtualAtEnd = ui.wysEditIdx === -2 && ui.wysInsertAfterIdx >= lastNonBlank;
+    if (hasContent && !virtualAtEnd) {
+      html.push('<div class="wys-trailing" data-wys-trailing="1"><span class="wys-trailing-hint">点按继续记录…</span></div>');
+    }
     if (ui.activeNote && !ui.activeNote.isDraft) {
       html.push(renderBacklinksHtml());
     }
@@ -4644,25 +4702,10 @@
         const afterIdx = ui.wysInsertAfterIdx;
         ui.wysEditIdx = -1;
         ui.wysDraft = null;
-        if (draft.trim()) {
-          const segs = segmentNoteBlocks($('editorBody').value);
-          const hasContent = segs.some(s => s.type !== 'blank');
-          let nextSegs;
-          let newIdx;
-          if (!hasContent) {
-            nextSegs = [{ type: 'paragraph', raw: draft.replace(/\n+$/, '') }];
-            newIdx = 0;
-          } else if (afterIdx < 0) {
-            nextSegs = [{ type: 'paragraph', raw: draft.replace(/\n+$/, '') }, { type: 'blank', raw: '' }, ...segs];
-            newIdx = 0;
-          } else {
-            const at = Math.min(afterIdx, segs.length - 1);
-            nextSegs = segs.slice();
-            nextSegs.splice(at + 1, 0, { type: 'blank', raw: '' }, { type: 'paragraph', raw: draft.replace(/\n+$/, '') });
-            newIdx = at + 2;
-          }
-          ui.wysSelectedIdx = newIdx;
-          applyEditorBodyEdit(joinNoteBlocks(nextSegs), 0);
+        const inserted = insertParagraphAfterBlock(segmentNoteBlocks($('editorBody').value), afterIdx, draft);
+        if (inserted) {
+          ui.wysSelectedIdx = inserted.newIdx;
+          applyEditorBodyEdit(joinNoteBlocks(inserted.segs), 0);
         }
         renderWysiwygEditor(true);
         return;
@@ -8210,6 +8253,7 @@
     if (wysEl) {
       wysEl.addEventListener('click', e => {
         if (Date.now() - (ui.previewLongPressAt || 0) < 700) return;
+        if (Date.now() - (ui.wysDragEndedAt || 0) < 700) return;
         if (e.target.closest('.md-task-cb')) return;
         const actBtn = e.target.closest('[data-wys-act]');
         if (actBtn) {
@@ -8238,16 +8282,21 @@
         const quadEl = e.target.closest('[data-inline-quad-item]');
         const titleEl = e.target.closest('[data-inline-title]');
         if (inlineField) return; // 图内输入框：不打断输入，失焦/回车落盘
-        const isAdd = !!e.target.closest('[data-wys-add]');
+        const isTrailing = !!e.target.closest('[data-wys-trailing]');
+        const gapEl = e.target.closest('[data-wys-gap-after]');
         const isPlaceholder = !!e.target.closest('[data-wys-placeholder]');
         // 先提交正在编辑的块，再按块序号在新渲染中定位目标（行号可能已变化）
         if (ui.wysEditIdx !== -1) commitWysEdit();
-        if (isAdd) {
+        if (isTrailing || gapEl) {
           clearInlineSel();
           const segs = segmentNoteBlocks($('editorBody').value);
-          let after = segs.length - 1;
-          while (after > 0 && segs[after].type === 'blank') after--;
-          startWysNewParagraph(segs.some(s => s.type !== 'blank') ? after : -1);
+          let after;
+          if (gapEl) after = Number(gapEl.getAttribute('data-wys-gap-after'));
+          else {
+            after = segs.length - 1;
+            while (after > 0 && segs[after].type === 'blank') after--;
+          }
+          startWysNewParagraph(segs.some(sg => sg.type !== 'blank') ? after : -1);
           return;
         }
         if (isPlaceholder) { clearInlineSel(); startWysNewParagraph(-1); return; }
@@ -8312,31 +8361,120 @@
         }
         if (ui.inlineSel) clearInlineSel();
         if (seg.type === 'divider') { openDividerStyleSheet(seg.startLine); return; }
+        if (seg.type === 'blank') {
+          let after = segIdx - 1;
+          while (after > 0 && segs[after].type === 'blank') after--;
+          startWysNewParagraph(after >= 0 && segs[after].type !== 'blank' ? after : -1);
+          return;
+        }
         startWysEdit(segIdx);
       });
-      let wysLpTimer = null;
-      let wysLpBlock = null;
-      const clearWysLp = () => { clearTimeout(wysLpTimer); wysLpTimer = null; if (wysLpBlock) { wysLpBlock.classList.remove('pressing'); wysLpBlock = null; } };
+      // 长按：图表/表格/闪卡/分割线/代码块拖动排序；文字块长按复制纯文本
+      const WYS_DRAGGABLE = new Set(['chart', 'flashcard', 'table', 'divider', 'code']);
+      let wysPress = null;
+      const clearDropIndicators = () => {
+        wysEl.querySelectorAll('.wys-drop-before, .wys-drop-after').forEach(el => el.classList.remove('wys-drop-before', 'wys-drop-after'));
+      };
+      const endWysPress = (commitDrag) => {
+        if (!wysPress) return;
+        clearTimeout(wysPress.timer);
+        const press = wysPress;
+        wysPress = null;
+        if (press.copyBlock) press.copyBlock.classList.remove('pressing');
+        if (!press.dragging) return;
+        ui.wysDragEndedAt = Date.now();
+        wysEl.classList.remove('wys-is-dragging');
+        clearDropIndicators();
+        if (commitDrag && press.insertBeforeIdx != null) {
+          const segs = segmentNoteBlocks($('editorBody').value);
+          const nextSegs = moveNoteBlock(segs, press.segIdx, press.insertBeforeIdx);
+          if (joinNoteBlocks(nextSegs) !== joinNoteBlocks(segs)) {
+            // 选中跟随被移动的块
+            const units = noteBlockUnits(nextSegs);
+            const movedRaw = segs[press.segIdx] && segs[press.segIdx].raw;
+            const found = units.find(u => u.segs.some(sg => sg.raw === movedRaw && sg.type !== 'blank'));
+            if (found) ui.wysSelectedIdx = found.segIdx;
+            clearInlineSel();
+            applyEditorBodyEdit(joinNoteBlocks(nextSegs), 0);
+            if (navigator.vibrate) try { navigator.vibrate(12); } catch (_) {}
+          }
+        }
+        renderWysiwygEditor(true);
+      };
+      const updateDragIndicator = (clientY) => {
+        if (!wysPress || !wysPress.dragging) return;
+        const blocks = [...wysEl.querySelectorAll('.wys-block[data-seg-idx]')]
+          .filter(el => el !== wysPress.blockEl && el.getAttribute('data-seg-type') !== 'blank');
+        clearDropIndicators();
+        let insertBefore = null;
+        for (const el of blocks) {
+          const rect = el.getBoundingClientRect();
+          if (clientY < rect.top + rect.height / 2) {
+            insertBefore = Number(el.getAttribute('data-seg-idx'));
+            el.classList.add('wys-drop-before');
+            break;
+          }
+        }
+        if (insertBefore == null) {
+          insertBefore = segmentNoteBlocks($('editorBody').value).length;
+          const last = blocks[blocks.length - 1];
+          if (last) last.classList.add('wys-drop-after');
+        }
+        wysPress.insertBeforeIdx = insertBefore;
+      };
       wysEl.addEventListener('pointerdown', e => {
         if (e.target.closest('[data-inline-act], [data-flash-action]')) e.preventDefault();
         if (e.button !== undefined && e.button !== 0) return;
-        if (e.target.closest('#wysEditTextarea, [data-wys-act], [data-wys-add], .md-task-cb, a, .md-wiki-link, [data-flash-action], [data-chart-block="1"], [data-flash-block="1"]')) return;
-        const block = e.target.closest('.wys-block .md-copy-block, .wys-block .md-hr');
-        if (!block) return;
-        clearWysLp();
-        wysLpBlock = block;
-        block.classList.add('pressing');
-        wysLpTimer = setTimeout(() => {
-          const target = wysLpBlock;
+        if (ui.wysEditIdx !== -1) return;
+        if (e.target.closest('#wysEditTextarea, [data-wys-act], [data-wys-trailing], [data-wys-gap-after], .md-task-cb, a, .md-wiki-link, [data-flash-action], [data-inline-act], [data-inline-field], [data-heat-day], [data-tree-toggle], [data-backlink-id], input, select, textarea, button')) return;
+        const blockEl = e.target.closest('[data-seg-idx]');
+        if (!blockEl) return;
+        const segIdx = Number(blockEl.getAttribute('data-seg-idx'));
+        const segType = blockEl.getAttribute('data-seg-type');
+        if (WYS_DRAGGABLE.has(segType)) {
+          wysPress = { timer: null, blockEl, segIdx, segType, startX: e.clientX, startY: e.clientY, pointerId: e.pointerId, dragging: false, insertBeforeIdx: null };
+          wysPress.timer = setTimeout(() => {
+            if (!wysPress || wysPress.blockEl !== blockEl) return;
+            wysPress.dragging = true;
+            if (navigator.vibrate) try { navigator.vibrate(18); } catch (_) {}
+            blockEl.classList.add('wys-dragging');
+            wysEl.classList.add('wys-is-dragging');
+            try { blockEl.setPointerCapture(wysPress.pointerId); } catch (_) {}
+            updateDragIndicator(wysPress.startY);
+          }, 480);
+          return;
+        }
+        const copyBlock = e.target.closest('.wys-block .md-copy-block');
+        if (!copyBlock) return;
+        wysPress = { timer: null, copyBlock, startX: e.clientX, startY: e.clientY, dragging: false };
+        copyBlock.classList.add('pressing');
+        wysPress.timer = setTimeout(() => {
+          const target = wysPress && wysPress.copyBlock;
           ui.previewLongPressAt = Date.now();
-          clearWysLp();
+          endWysPress(false);
           if (navigator.vibrate) try { navigator.vibrate(18); } catch (_) {}
           if (target) openParagraphCopySheet(target);
         }, 520);
       });
-      wysEl.addEventListener('pointerup', clearWysLp);
-      wysEl.addEventListener('pointercancel', clearWysLp);
-      wysEl.addEventListener('pointermove', e => { if (wysLpTimer && Math.hypot(e.movementX || 0, e.movementY || 0) > 12) clearWysLp(); });
+      wysEl.addEventListener('pointermove', e => {
+        if (!wysPress) return;
+        if (!wysPress.dragging) {
+          if (Math.hypot(e.clientX - wysPress.startX, e.clientY - wysPress.startY) > 10) endWysPress(false);
+          return;
+        }
+        e.preventDefault();
+        const dy = e.clientY - wysPress.startY;
+        wysPress.blockEl.style.transform = `translateY(${dy}px) scale(1.015)`;
+        const wrap = document.querySelector('.editor-body-wrap');
+        if (wrap) {
+          const rect = wrap.getBoundingClientRect();
+          if (e.clientY < rect.top + 56) wrap.scrollTop -= 10;
+          else if (e.clientY > rect.bottom - 56) wrap.scrollTop += 10;
+        }
+        updateDragIndicator(e.clientY);
+      }, { passive: false });
+      wysEl.addEventListener('pointerup', () => endWysPress(true));
+      wysEl.addEventListener('pointercancel', () => endWysPress(false));
       wysEl.addEventListener('change', e => {
         const inlineInp = e.target.closest('[data-inline-field]');
         if (inlineInp) {

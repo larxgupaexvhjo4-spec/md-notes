@@ -1,19 +1,19 @@
 {
-  "version": "1.14.0",
-  "versionCode": 15,
+  "version": "1.15.0",
+  "versionCode": 16,
   "publishedAt": "2026-12-26T00:00:00.000Z",
   "forceUpdate": false,
   "notes": [
-    "图表改成图上直接编辑：不再进入填表界面，点柱子/扇区/折线点就地改名称和数值（带 −/＋ 步进），点树节点改名、加子节点/同级、删除，点时间轴事件就地改日期标题备注，点四象限事项改名或移动象限，热力图点格打卡并可 ‹ › 换月份，闪卡在卡面上直接改正反面",
-    "插入图表只选类型，默认图直接出现在笔记里并选中编辑；柱状/饼图/折线在图上小开关一键互换；每处修改立即保存且可撤销，控件只在选中时出现，界面更干净",
-    "兼容已有全部图表与闪卡数据，存储格式不变；分享图片绘制不变"
+    "输入不再有黄色边框：编辑标题、文字块和图内输入时去掉黄框，只以柔和底色提示编辑状态，界面更干净",
+    "不用再点添加段落：点按图表或最后一块下方的空白就能直接输入新段落，块与块之间的空隙处也能点按插入",
+    "图表、表格、闪卡、分割线可以长按拖动排序：长按浮起后上下拖，松手即保存且可撤销；文字块长按仍是复制纯文本"
   ],
-  "apkUrl": "https://github.com/larxgupaexvhjo4-spec/md-notes/releases/download/v1.14.0/MdNotes-v1.14.0.apk",
+  "apkUrl": "https://github.com/larxgupaexvhjo4-spec/md-notes/releases/download/v1.15.0/MdNotes-v1.15.0.apk",
   "apkUrls": [
-    "https://hk.gh-proxy.org/https://github.com/larxgupaexvhjo4-spec/md-notes/releases/download/v1.14.0/MdNotes-v1.14.0.apk",
-    "https://gh-proxy.org/https://github.com/larxgupaexvhjo4-spec/md-notes/releases/download/v1.14.0/MdNotes-v1.14.0.apk",
-    "https://gh-proxy.com/https://github.com/larxgupaexvhjo4-spec/md-notes/releases/download/v1.14.0/MdNotes-v1.14.0.apk",
-    "https://ghproxy.net/https://github.com/larxgupaexvhjo4-spec/md-notes/releases/download/v1.14.0/MdNotes-v1.14.0.apk",
-    "https://github.com/larxgupaexvhjo4-spec/md-notes/releases/download/v1.14.0/MdNotes-v1.14.0.apk"
+    "https://hk.gh-proxy.org/https://github.com/larxgupaexvhjo4-spec/md-notes/releases/download/v1.15.0/MdNotes-v1.15.0.apk",
+    "https://gh-proxy.org/https://github.com/larxgupaexvhjo4-spec/md-notes/releases/download/v1.15.0/MdNotes-v1.15.0.apk",
+    "https://gh-proxy.com/https://github.com/larxgupaexvhjo4-spec/md-notes/releases/download/v1.15.0/MdNotes-v1.15.0.apk",
+    "https://ghproxy.net/https://github.com/larxgupaexvhjo4-spec/md-notes/releases/download/v1.15.0/MdNotes-v1.15.0.apk",
+    "https://github.com/larxgupaexvhjo4-spec/md-notes/releases/download/v1.15.0/MdNotes-v1.15.0.apk"
   ]
 }

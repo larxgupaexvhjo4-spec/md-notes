@@ -76,6 +76,10 @@ button:focus-visible, input:focus-visible, textarea:focus-visible {
   outline: 2px solid var(--accent);
   outline-offset: 2px;
 }
+/* 编辑区输入不显示黄色焦点框（标题/正文/块编辑/图内输入） */
+.editor-title-input:focus-visible, .editor-textarea:focus-visible,
+.wys-edit-textarea:focus-visible, .md-inline-input:focus-visible,
+.md-flash-edit-textarea:focus-visible { outline: none; }
 
 /* 主应用容器：桌面端居中手机画幅，手机/360px 满宽 */
 .app-shell {
@@ -3840,13 +3844,19 @@ button.md-heat-cell { cursor: pointer; }
 .wys-block.wys-selected { outline: none; }
 .wys-type-paragraph, .wys-type-heading, .wys-type-list, .wys-type-task,
 .wys-type-quote, .wys-type-table, .wys-type-code { cursor: text; }
-.wys-blank { height: 10px; cursor: text; }
+.wys-blank { height: 18px; cursor: text; }
+.wys-gap { height: 14px; cursor: text; }
+.wys-trailing {
+  min-height: 110px; cursor: text; padding: 14px 2px 8px;
+  -webkit-tap-highlight-color: transparent;
+}
+.wys-trailing-hint { color: var(--text-muted); opacity: 0.45; font-size: var(--editor-body-size); }
 .wys-placeholder {
   color: var(--text-muted); opacity: 0.75; font-size: var(--editor-body-size);
   padding: 10px 2px; cursor: text; min-height: 120px;
 }
 .wys-editing {
-  background: var(--surface); border: 1px solid rgba(245, 166, 35, 0.32);
+  background: var(--surface); border: none;
   border-radius: 16px; padding: 12px; margin: 8px 0;
 }
 .wys-edit-textarea {
@@ -3858,18 +3868,10 @@ button.md-heat-cell { cursor: pointer; }
 .wys-edit-textarea::placeholder { color: var(--text-muted); opacity: 0.65; }
 .wys-edit-actions { display: flex; align-items: center; gap: 8px; margin-top: 10px; }
 .wys-act-btn { white-space: nowrap; flex-shrink: 0; }
-.wys-add-btn {
-  display: block; margin: 16px auto 6px; padding: 8px 22px;
-  border-radius: 999px; border: none;
-  background: transparent; color: var(--text-muted); font-size: 14px; font-weight: 600;
-  font-family: inherit; cursor: pointer; white-space: nowrap;
-}
-.wys-add-btn:active { background: var(--accent-soft); color: var(--accent); }
-
 /* ===== v1.14.0 图上直接编辑 ===== */
 .md-chart-block { cursor: default; }
 .md-inline-hit { cursor: pointer; }
-.md-inline-active { border-color: rgba(245, 166, 35, 0.55); }
+.md-inline-active { border-color: rgba(245, 166, 35, 0.35); }
 .md-inline-add-corner {
   position: absolute; top: 8px; right: 8px; z-index: 2;
   width: 30px; height: 30px; border-radius: 50%;
@@ -3890,7 +3892,7 @@ button.md-heat-cell { cursor: pointer; }
   border: 1px solid var(--border); background: var(--bg);
   color: var(--text-primary); font-size: 15px; font-family: inherit; outline: none;
 }
-.md-inline-input:focus { border-color: var(--accent); }
+.md-inline-input:focus { border-color: var(--border); background: var(--surface); }
 .md-inline-value { flex: 0 0 76px; width: 76px; text-align: center; }
 .md-inline-date { flex: 0 0 132px; width: 132px; padding: 6px 6px; font-size: 12.5px; }
 .md-inline-step {
@@ -3921,7 +3923,7 @@ button.md-heat-cell { cursor: pointer; }
 }
 .md-inline-type-btn.active { background: linear-gradient(135deg, #FFC65C, #F08A00); color: #241600; }
 .md-inline-selected-row { background: var(--accent-soft); border-radius: 9px; padding: 2px 6px; margin: 0 -6px; }
-.md-inline-selected-pill { border-color: var(--accent); box-shadow: 0 0 0 1.5px var(--accent); }
+.md-inline-selected-pill { border-color: rgba(245, 166, 35, 0.55); box-shadow: none; }
 .md-inline-selected-item { background: var(--accent-soft); border-radius: 14px; padding: 8px 8px 8px 4px; margin: 0 -4px; }
 .md-inline-selected-item .md-timeline-body { display: flex; flex-direction: column; gap: 6px; }
 .md-inline-add-end {
@@ -3968,3 +3970,18 @@ button.md-quad-pill { font-family: inherit; cursor: pointer; }
   caret-color: var(--accent); padding: 0;
 }
 .md-flash-inline-edit { font-size: 14px; }
+
+/* ===== v1.15.0 无黄框编辑 + 尾部自动输入 + 长按拖动排序 ===== */
+.wys-block { position: relative; }
+.wys-is-dragging, .wys-dragging { touch-action: none; }
+.wys-dragging {
+  z-index: 6; opacity: 0.94; cursor: grabbing;
+  box-shadow: 0 14px 34px rgba(0, 0, 0, 0.38);
+  border-radius: 16px;
+}
+.wys-drop-before::before, .wys-drop-after::after {
+  content: ''; position: absolute; left: 4px; right: 4px; height: 3px;
+  border-radius: 999px; background: var(--accent); z-index: 5; pointer-events: none;
+}
+.wys-drop-before::before { top: -7px; }
+.wys-drop-after::after { bottom: -7px; }
