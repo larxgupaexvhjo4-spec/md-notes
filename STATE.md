@@ -1,14 +1,14 @@
 ## 已跑通功能
-- 本地完成 **`v1.15.0`（`versionCode: 16`）**（未推送、未发版）：编辑体验三项优化（用户真机反馈）。
-- 去黄框：全局 `:focus-visible` 黄色焦点框对标题/正文/文字块/图内/闪卡输入禁用，块编辑容器去掉黄色边框只留柔和底色，图内输入聚焦与选中描边弱化。
-- 尾部自动输入：去掉「＋ 添加段落」按钮，图表/最后一块下方空白为自动输入区，点按直接输入新段落（空输入不写入）；块间空隙与空行处点按也可就地插入段落，提交位置正确。
-- 长按拖动排序：图表/表格/闪卡/分割线/代码块长按浮起（阴影+缩放+震动），拖动显示插入指示线、边缘自动滚动，松手保存可撤销；以「非空块+其后空行」为单位移动，块原文与分隔保留；文字块长按仍复制纯文本，普通滑动滚动取消长按不误触。
-- 校验：`node --check` 全过、`git diff --check` 干净；Node 抽取真实函数测试 28 项全过（块移动上下/到尾/相邻/空行保留、尾部与图下插入位置、空草稿不写入、无黄框样式与无添加按钮断言）；仓库无单测/无头浏览器，未做 E2E。
+- 本地完成 **`v1.16.0`（`versionCode: 17`）**（未推送、未发版）：长按选字全面修复（用户真机反馈：长按树节点选字并弹系统复制/分享/全选菜单）。
+- 全局 CSS：`html,body,*` 禁用 `user-select` 与 `-webkit-touch-callout`，SVG 文字、图片/链接拖拽一并禁用；仅文本类 input/textarea/contenteditable 恢复 `user-select:text`。
+- JS 守卫：捕获阶段拦截输入框外的 `selectstart`/`contextmenu`（只 preventDefault 不 stopPropagation，长按拖动排序/卡片长按菜单/图上点选不受影响）。
+- 移除文字块长按复制纯文本（预览区与所见即所得区处理函数、复制弹窗函数、pressing 高亮样式全删）；渲染内容长按无动作，只有正在打字的输入框可长按复制。
+- 校验：`node --check`、`git diff --check`、CSS/守卫断言与 isEditableTarget 抽取测试（见本次报告）；仓库无单测/无头浏览器，未做 E2E。
 ## 刚改文件路径
-- `www/js/app.js`（insertParagraphAfterBlock/moveNoteBlock 纯函数、尾部/空隙输入渲染与点击、长按拖动排序事件）、`www/css/style.css`（去黄框、尾部输入区、拖动/指示线样式）
-- `package.json`、`package-lock.json`、`android/app/build.gradle`、`version.json`、`www/index.html`、`README.md`、`SPEC.md`、`AGENTS.md`、`STATE.md`（6 处版本号已同步 v1.15.0 / 16，含前端 APP_VERSION_CODE 修正为 16）
+- `www/css/style.css`（全局禁选+输入框例外）、`www/js/app.js`（守卫、删长按复制）
+- `package.json`、`package-lock.json`、`android/app/build.gradle`、`version.json`、`www/index.html`、`README.md`、`SPEC.md`、`AGENTS.md`、`STATE.md`（6 处版本号同步 v1.16.0 / 17）
 ## 遗留问题
-- 待真机确认：长按拖动与滚动/点选/图内编辑的冲突手感、拖动边缘自动滚动、尾部输入区键盘弹起位置；此前待确认项继续保留。
+- 待真机确认：各处长按不再弹系统菜单、输入框内长按选字/粘贴/输入法正常、长按拖动排序与卡片长按菜单不受影响；此前待确认项继续保留。
 - 云盘档案回写（APP速查卡 + 变更记录）尚未做，待推送发版时一并同步（只写其他AI专用，不碰 Gemini 专用）。
 ## 下一步建议
-- 审查本地改动后推送 main 触发 GitHub Actions 打包，手机「设置 → 检查版本更新」覆盖升级 v1.15.0，真机验收三项优化。
+- 审查本地改动后推送 main 触发 GitHub Actions 打包，手机「设置 → 检查版本更新」覆盖升级 v1.16.0，真机验收长按行为。

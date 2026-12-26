@@ -58,11 +58,25 @@
     inlineFocusField: null, // 重渲染后要聚焦的图内输入框 data-inline-field
     graphShowIsolated: false,
     lastOpenedNoteId: null,
-    previewLongPressAt: 0,
     listEnterLock: false
   };
 
   const $ = id => document.getElementById(id);
+
+  // 长按选字守卫：只有正在打字的输入框允许选字/系统复制菜单，渲染内容一律拦截。
+  // 只 preventDefault 不 stopPropagation，长按拖动排序/卡片长按菜单等手势不受影响。
+  function isEditableTarget(target) {
+    if (!target || !target.closest) return false;
+    if (target.closest('textarea, [contenteditable="true"], [contenteditable=""]')) return true;
+    const inp = target.closest('input');
+    if (!inp) return false;
+    return !['checkbox', 'radio', 'range', 'file', 'button', 'submit', 'reset', 'color'].includes((inp.type || 'text').toLowerCase());
+  }
+  ['selectstart', 'contextmenu'].forEach(type => {
+    document.addEventListener(type, e => {
+      if (!isEditableTarget(e.target)) e.preventDefault();
+    }, true);
+  });
 
   function escapeHtml(str) {
     return String(str || '')
@@ -162,7 +176,7 @@
         return true;
       }
     } catch (_) {}
-    showToast('当前环境不支持自动复制，请长按手动复制');
+    showToast('当前环境不支持自动复制');
     return false;
   }
 
@@ -4821,64 +4835,6 @@
     scheduleAutoSave();
   }
 
-  function openParagraphCopySheet(blockEl) {
-    if (!blockEl) return;
-    let rawText = '';
-    if (blockEl.getAttribute('data-raw-title') === '1') {
-      rawText = $('editorTitle').value || '';
-    } else {
-      const start = Number(blockEl.getAttribute('data-raw-start'));
-      const end = Number(blockEl.getAttribute('data-raw-end'));
-      const lines = $('editorBody').value.split(/\r?\n/);
-      if (!Number.isNaN(start) && !Number.isNaN(end) && end >= start) {
-        rawText = lines.slice(start, end + 1).join('\n');
-      } else {
-        rawText = blockEl.textContent || '';
-      }
-    }
-    let cleanBlock = stripMarkdownSymbols(rawText) || (blockEl.textContent || '').trim();
-    if (blockEl.getAttribute('data-flash-block') === '1') {
-      const rawLines = rawText.split(/\r?\n/);
-      const fence = (rawLines[0] || '').trim().match(/^```\s*([A-Za-z]+)?/);
-      const parsed = parseFlashcardBlock(fence ? fence[1] : '', rawLines.slice(1, -1));
-      if (parsed) cleanBlock = flashcardPlainText(parsed);
-    }
-    if (blockEl.getAttribute('data-chart-block') === '1') {
-      const rawLines = rawText.split(/\r?\n/);
-      const fence = (rawLines[0] || '').trim().match(/^```\s*([A-Za-z]+)?/);
-      const parsed = parseChartBlock(fence ? fence[1] : '', rawLines.slice(1, -1));
-      if (parsed) cleanBlock = chartPlainText(parsed);
-    }
-    const fullClean = stripMarkdownSymbols(
-      ($('editorTitle').value.trim() ? `${$('editorTitle').value.trim()}\n\n` : '') + $('editorBody').value
-    );
-
-    showModal(
-      `<div class="sheet">
-        <div class="sheet-handle"></div>
-        <div class="sheet-header">
-          <h3 class="sheet-title">复制纯文本</h3>
-          <button class="pill-action-btn" id="cpClose">取消</button>
-        </div>
-        <p class="dialog-msg" style="margin:0">已自动剔除 Markdown 符号，可直接粘贴到微信：</p>
-        <div class="history-preview-box">${escapeHtml(cleanBlock)}</div>
-        <div class="action-list">
-          <button class="action-item" id="cpBlock">${renderUiIcon('copy', 17)}<span><strong>复制本段纯文本</strong></span></button>
-          <button class="action-item" id="cpFull">${renderUiIcon('fileText', 17)}<span>复制全文纯文本</span></button>
-        </div>
-      </div>`
-    );
-    $('cpClose').onclick = closeModal;
-    $('cpBlock').onclick = async () => {
-      await copyTextToClipboard(cleanBlock, '已复制本段纯文本');
-      closeModal();
-    };
-    $('cpFull').onclick = async () => {
-      await copyTextToClipboard(fullClean, '已复制全文纯文本');
-      closeModal();
-    };
-  }
-
   // ===== v1.5.0 页内查找替换 & 文档大纲 =====
   function syncFindHighlightsScroll() {
     if (!ui.findOpen) return;
@@ -8096,7 +8052,7 @@
     $('btnReplaceAll').onclick = replaceAllMatches;
     $('editorBody').addEventListener('scroll', syncFindHighlightsScroll);
 
-    // 阅读视图：待办勾选直接回写原文本 + 长按段落复制纯文本
+    // 阅读视图：待办勾选直接回写原文本（长按不选字不复制，只有输入框可复制）
     const previewEl = $('editorPreview');
     previewEl.addEventListener('change', e => {
       const cb = e.target.closest('.md-task-cb');
@@ -8120,62 +8076,8 @@
       if (wrap) wrap.scrollTop = prevScroll;
     });
 
-    let pvTimer = null;
-    let pvBlock = null;
-    let pvStartX = 0;
-    let pvStartY = 0;
-    const clearPvLongPress = () => {
-      clearTimeout(pvTimer);
-      pvTimer = null;
-      if (pvBlock) {
-        pvBlock.classList.remove('pressing');
-        pvBlock = null;
-      }
-    };
-    previewEl.addEventListener('pointerdown', e => {
-      if (e.button !== undefined && e.button !== 0) return;
-      if (e.target.closest('.md-task-cb, a, .md-wiki-link, .md-backlink-item, [data-flash-action]')) return;
-      const block = e.target.closest('.md-copy-block, .md-hr');
-      if (!block) return;
-      clearPvLongPress();
-      pvBlock = block;
-      pvStartX = e.clientX;
-      pvStartY = e.clientY;
-      block.classList.add('pressing');
-      pvTimer = setTimeout(() => {
-        const target = pvBlock;
-        ui.previewLongPressAt = Date.now();
-        clearPvLongPress();
-        if (navigator.vibrate) try { navigator.vibrate(18); } catch (_) {}
-        if (target && target.getAttribute('data-hr-line') === '1') {
-          deleteDividerAtLine(Number(target.getAttribute('data-raw-start')));
-          return;
-        }
-        openParagraphCopySheet(target);
-      }, 480);
-    });
-    previewEl.addEventListener('pointermove', e => {
-      if (pvTimer && Math.hypot(e.clientX - pvStartX, e.clientY - pvStartY) > 10) {
-        clearPvLongPress();
-      }
-    });
-    previewEl.addEventListener('pointerup', clearPvLongPress);
-    previewEl.addEventListener('pointercancel', clearPvLongPress);
-    previewEl.addEventListener('contextmenu', e => {
-      if (e.target.closest('.md-task-cb, a, .md-wiki-link, .md-backlink-item, [data-flash-action]')) return;
-      const block = e.target.closest('.md-copy-block, .md-hr');
-      if (!block) return;
-      e.preventDefault();
-      clearPvLongPress();
-      if (block.getAttribute('data-hr-line') === '1') {
-        deleteDividerAtLine(Number(block.getAttribute('data-raw-start')));
-        return;
-      }
-      openParagraphCopySheet(block);
-    });
-    // 点图上元素直接编辑；点树节点角标折叠/展开（长按复制刚触发时不响应点按）
+    // 点图上元素直接编辑；点树节点角标折叠/展开
     previewEl.addEventListener('click', e => {
-      if (Date.now() - (ui.previewLongPressAt || 0) < 700) return;
       const wikiLink = e.target.closest('[data-wiki-target]');
       if (wikiLink) {
         openWikiTarget(wikiLink.getAttribute('data-wiki-target'));
@@ -8252,7 +8154,6 @@
     const wysEl = $('editorWysiwyg');
     if (wysEl) {
       wysEl.addEventListener('click', e => {
-        if (Date.now() - (ui.previewLongPressAt || 0) < 700) return;
         if (Date.now() - (ui.wysDragEndedAt || 0) < 700) return;
         if (e.target.closest('.md-task-cb')) return;
         const actBtn = e.target.closest('[data-wys-act]');
@@ -8369,7 +8270,7 @@
         }
         startWysEdit(segIdx);
       });
-      // 长按：图表/表格/闪卡/分割线/代码块拖动排序；文字块长按复制纯文本
+      // 长按：图表/表格/闪卡/分割线/代码块拖动排序；文字块长按无动作（不选字不复制）
       const WYS_DRAGGABLE = new Set(['chart', 'flashcard', 'table', 'divider', 'code']);
       let wysPress = null;
       const clearDropIndicators = () => {
@@ -8380,7 +8281,6 @@
         clearTimeout(wysPress.timer);
         const press = wysPress;
         wysPress = null;
-        if (press.copyBlock) press.copyBlock.classList.remove('pressing');
         if (!press.dragging) return;
         ui.wysDragEndedAt = Date.now();
         wysEl.classList.remove('wys-is-dragging');
@@ -8444,17 +8344,7 @@
           }, 480);
           return;
         }
-        const copyBlock = e.target.closest('.wys-block .md-copy-block');
-        if (!copyBlock) return;
-        wysPress = { timer: null, copyBlock, startX: e.clientX, startY: e.clientY, dragging: false };
-        copyBlock.classList.add('pressing');
-        wysPress.timer = setTimeout(() => {
-          const target = wysPress && wysPress.copyBlock;
-          ui.previewLongPressAt = Date.now();
-          endWysPress(false);
-          if (navigator.vibrate) try { navigator.vibrate(18); } catch (_) {}
-          if (target) openParagraphCopySheet(target);
-        }, 520);
+        // 非拖动块（文字/标题/列表等）长按不做任何事
       });
       wysEl.addEventListener('pointermove', e => {
         if (!wysPress) return;

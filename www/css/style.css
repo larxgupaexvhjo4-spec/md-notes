@@ -46,6 +46,30 @@
   -webkit-tap-highlight-color: transparent;
 }
 
+/* 全局禁止长按选字/系统复制菜单：渲染内容一律不可选，只有正在打字的输入框可长按复制 */
+html, body, *, *::before, *::after {
+  -webkit-user-select: none;
+  user-select: none;
+  -webkit-touch-callout: none;
+}
+svg text, svg tspan {
+  -webkit-user-select: none;
+  user-select: none;
+  -webkit-touch-callout: none;
+}
+img, a {
+  -webkit-user-drag: none;
+  -webkit-touch-callout: none;
+}
+/* 唯一例外：真实打字输入区（标题/正文/块编辑/图内输入/闪卡卡面/搜索/重命名等） */
+input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="file"]):not([type="button"]):not([type="submit"]):not([type="reset"]):not([type="color"]),
+textarea,
+[contenteditable="true"], [contenteditable=""] {
+  -webkit-user-select: text;
+  user-select: text;
+  -webkit-touch-callout: default;
+}
+
 html, body {
   margin: 0;
   padding: 0;
@@ -2390,10 +2414,6 @@ input[type="range"] {
   -webkit-touch-callout: none;
 }
 
-.md-copy-block.pressing {
-  background: var(--accent-soft);
-}
-
 .md-jump-flash {
   animation: mdJumpFlash 1.2s ease;
 }
@@ -2552,9 +2572,6 @@ input[type="range"] {
   background: linear-gradient(135deg, #FFC65C, #F08A00);
   border-radius: 2px;
   box-shadow: 0 0 0 4px var(--bg), 0 0 10px rgba(245, 166, 35, 0.55);
-}
-.editor-preview .md-hr.pressing {
-  background-color: var(--accent-soft);
 }
 
 .editor-preview ul.md-list,

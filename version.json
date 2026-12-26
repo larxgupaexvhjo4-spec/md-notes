@@ -1,19 +1,19 @@
 {
-  "version": "1.15.0",
-  "versionCode": 16,
+  "version": "1.16.0",
+  "versionCode": 17,
   "publishedAt": "2026-12-26T00:00:00.000Z",
   "forceUpdate": false,
   "notes": [
-    "输入不再有黄色边框：编辑标题、文字块和图内输入时去掉黄框，只以柔和底色提示编辑状态，界面更干净",
-    "不用再点添加段落：点按图表或最后一块下方的空白就能直接输入新段落，块与块之间的空隙处也能点按插入",
-    "图表、表格、闪卡、分割线可以长按拖动排序：长按浮起后上下拖，松手即保存且可撤销；文字块长按仍是复制纯文本"
+    "修复长按弹出系统复制菜单：图表、树节点、标题、列表、卡片等渲染内容长按不再选字、不再弹复制/分享/全选菜单",
+    "全应用统一：只有正在打字的输入框（标题、正文、图内输入、搜索等）可以长按选字复制，其他地方一律不可选",
+    "长按图表/表格拖动排序、点图上元素编辑等手势不受影响"
   ],
-  "apkUrl": "https://github.com/larxgupaexvhjo4-spec/md-notes/releases/download/v1.15.0/MdNotes-v1.15.0.apk",
+  "apkUrl": "https://github.com/larxgupaexvhjo4-spec/md-notes/releases/download/v1.16.0/MdNotes-v1.16.0.apk",
   "apkUrls": [
-    "https://hk.gh-proxy.org/https://github.com/larxgupaexvhjo4-spec/md-notes/releases/download/v1.15.0/MdNotes-v1.15.0.apk",
-    "https://gh-proxy.org/https://github.com/larxgupaexvhjo4-spec/md-notes/releases/download/v1.15.0/MdNotes-v1.15.0.apk",
-    "https://gh-proxy.com/https://github.com/larxgupaexvhjo4-spec/md-notes/releases/download/v1.15.0/MdNotes-v1.15.0.apk",
-    "https://ghproxy.net/https://github.com/larxgupaexvhjo4-spec/md-notes/releases/download/v1.15.0/MdNotes-v1.15.0.apk",
-    "https://github.com/larxgupaexvhjo4-spec/md-notes/releases/download/v1.15.0/MdNotes-v1.15.0.apk"
+    "https://hk.gh-proxy.org/https://github.com/larxgupaexvhjo4-spec/md-notes/releases/download/v1.16.0/MdNotes-v1.16.0.apk",
+    "https://gh-proxy.org/https://github.com/larxgupaexvhjo4-spec/md-notes/releases/download/v1.16.0/MdNotes-v1.16.0.apk",
+    "https://gh-proxy.com/https://github.com/larxgupaexvhjo4-spec/md-notes/releases/download/v1.16.0/MdNotes-v1.16.0.apk",
+    "https://ghproxy.net/https://github.com/larxgupaexvhjo4-spec/md-notes/releases/download/v1.16.0/MdNotes-v1.16.0.apk",
+    "https://github.com/larxgupaexvhjo4-spec/md-notes/releases/download/v1.16.0/MdNotes-v1.16.0.apk"
   ]
 }
