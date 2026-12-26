@@ -7,6 +7,7 @@
 2. **严禁整文件通读 `www/js/app.js`（4,620 行）、`www/css/style.css`（2,686 行）或 `www/js/fs-bridge.js`（1,400 行）**，必须按下方锚点切片读取 150–300 行。
 3. 本机无 JDK / Android SDK：不跑本地 Gradle 编译；改完运行 `npx cap sync android` + 静态校验，推送触发 GitHub Actions。
 4. 只改点名模块；完工必更新 `STATE.md`（≤ 20 行）；严禁写入任何签名密码、Token 或私钥。
+5. **长按选字铁律**：全应用禁长按选字/弹系统复制菜单，仅正在打字的输入框（input/textarea/contenteditable）可长按选字复制；全局 CSS 禁选与 JS selectstart/contextmenu 守卫严禁删除或弱化；新增界面/功能必须遵守，验收时逐页长按检查。
 
 ## 2. 项目快照
 - **应用名 / 版本**：`md笔记` · `v1.16.0`（`versionCode: 17`）｜**包名**：`com.youhu.mdnotes`
