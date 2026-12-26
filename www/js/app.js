@@ -54,6 +54,8 @@
     chartCollapsed: {}, // 树状图折叠状态（按块起始行+节点路径）
     noteNavStack: [], // 双链跳转返回栈
     flashSessions: {}, // 闪卡练习会话（仅内存）
+    inlineSel: null, // 图上直接编辑选中态 {start, kind, index, deleteArmed}
+    inlineFocusField: null, // 重渲染后要聚焦的图内输入框 data-inline-field
     graphShowIsolated: false,
     lastOpenedNoteId: null,
     previewLongPressAt: 0,
@@ -1533,6 +1535,7 @@
     ui.wysEditIdx = -1;
     ui.wysDraft = null;
     ui.wysSelectedIdx = -1;
+    clearInlineSel();
     toggleEditorPreview(false);
     updateUndoRedoButtons();
 
@@ -1572,6 +1575,7 @@
     ui.editorDirty = true;
     ui.wysEditIdx = -1;
     ui.wysDraft = null;
+    clearInlineSel();
     updateEditorInfoBar();
     scheduleAutoSave();
     updateUndoRedoButtons();
@@ -2244,8 +2248,8 @@
     return out.join('\n').replace(/\n{3,}/g, '\n\n').trim();
   }
 
-  // ===== v1.10.0/v1.11.0 图表（柱状 / 饼图 / 折线 / 树状 / 热力 / 时间轴 / 四象限）：填表创建、点按修改、一屏完整显示 =====
-  // 存储格式（由填表界面自动生成，用户无需手打）：
+  // ===== v1.10.0/v1.11.0 图表（柱状 / 饼图 / 折线 / 树状 / 热力 / 时间轴 / 四象限）：图上直接编辑、一屏完整显示 =====
+  // 存储格式（由图上编辑自动生成，用户无需手打）：
   //   ```chart          ```tree
   //   类型: 柱状图       A
   //   标题: 12月支出       B
@@ -2536,7 +2540,8 @@
     return `<text x="${x}" y="${startY.toFixed(1)}" text-anchor="middle" font-size="${fontSize}" font-weight="${weight || 600}" fill="${fill}" ${extraAttrs || ''}>${tspans}</text>`;
   }
 
-  function renderBarChartSvg(rows) {
+  function renderBarChartSvg(rows, opts) {
+    const selIdx = opts && opts.selKind === 'item' ? opts.selIndex : -1;
     const W = CHART_VIEW_W;
     if (rows.length > 7) {
       // 数据多时改横向条形，名称在左、数值在右，宽度永远适配屏幕
@@ -2550,9 +2555,12 @@
         const y = 6 + i * rowH;
         const w = Math.max(3, (Math.abs(Number(r[1]) || 0) / max) * barMaxW);
         const label = wrapSvgLabel(r[0], 5.5, 1)[0];
-        return `<text x="${labelW - 6}" y="${y + 16}" text-anchor="end" font-size="12" class="md-chart-label">${escapeHtml(label)}</text>`
+        const sel = i === selIdx;
+        return `<g class="md-inline-hit" data-inline-item="${i}">`
+          + `<rect x="2" y="${y}" width="${W - 4}" height="${rowH - 2}" rx="9" fill="transparent" ${sel ? 'stroke="#F5A623" stroke-width="2"' : ''}/>`
+          + `<text x="${labelW - 6}" y="${y + 16}" text-anchor="end" font-size="12" class="md-chart-label">${escapeHtml(label)}</text>`
           + `<rect x="${labelW}" y="${y + 3}" width="${w.toFixed(1)}" height="17" rx="8.5" fill="${chartColor(i)}"/>`
-          + `<text x="${labelW + w + 6}" y="${y + 16}" font-size="12" font-weight="700" class="md-chart-value">${escapeHtml(formatChartValue(r[1]))}</text>`;
+          + `<text x="${labelW + w + 6}" y="${y + 16}" font-size="12" font-weight="700" class="md-chart-value">${escapeHtml(formatChartValue(r[1]))}</text></g>`;
       });
       return `<svg class="md-chart-svg" viewBox="0 0 ${W} ${H}" role="img" aria-label="柱状图">${parts.join('')}</svg>`;
     }
@@ -2576,9 +2584,11 @@
       const h = Math.max(3, Math.abs(yOf(v) - baseY));
       const valueY = v >= 0 ? y - 6 : y + h + 15;
       const labelLines = wrapSvgLabel(r[0], Math.max(2.2, slot / 12.5), 2);
-      parts.push(`<rect x="${x.toFixed(1)}" y="${y.toFixed(1)}" width="${barW.toFixed(1)}" height="${h.toFixed(1)}" rx="${Math.min(8, barW / 2)}" fill="${chartColor(i)}"/>`);
-      parts.push(`<text x="${cx.toFixed(1)}" y="${valueY.toFixed(1)}" text-anchor="middle" font-size="12" font-weight="700" class="md-chart-value">${escapeHtml(formatChartValue(v))}</text>`);
-      parts.push(svgTextLines(cx, plotBottom + 22, labelLines, 12, 'currentColor', 500, 'class="md-chart-label"'));
+      const sel = i === selIdx;
+      parts.push(`<g class="md-inline-hit" data-inline-item="${i}"><rect x="${(8 + slot * i).toFixed(1)}" y="8" width="${slot.toFixed(1)}" height="${H - 14}" rx="10" fill="transparent" ${sel ? 'stroke="#F5A623" stroke-width="2"' : ''}/>`
+        + `<rect x="${x.toFixed(1)}" y="${y.toFixed(1)}" width="${barW.toFixed(1)}" height="${h.toFixed(1)}" rx="${Math.min(8, barW / 2)}" fill="${chartColor(i)}"/>`
+        + `<text x="${cx.toFixed(1)}" y="${valueY.toFixed(1)}" text-anchor="middle" font-size="12" font-weight="700" class="md-chart-value">${escapeHtml(formatChartValue(v))}</text>`
+        + svgTextLines(cx, plotBottom + 22, labelLines, 12, 'currentColor', 500, 'class="md-chart-label"') + '</g>');
     });
     return `<svg class="md-chart-svg" viewBox="0 0 ${W} ${H}" role="img" aria-label="柱状图">${parts.join('')}</svg>`;
   }
@@ -2589,8 +2599,9 @@
     return `M${p(rOut, a0)} A${rOut} ${rOut} 0 ${large} 1 ${p(rOut, a1)} L${p(rIn, a1)} A${rIn} ${rIn} 0 ${large} 0 ${p(rIn, a0)} Z`;
   }
 
-  function renderPieChartHtml(rows) {
-    const positive = rows.map((r, i) => ({ name: r[0], value: Number(r[1]) || 0, color: chartColor(i) })).filter(r => r.value > 0);
+  function renderPieChartHtml(rows, opts) {
+    const selIdx = opts && opts.selKind === 'item' ? opts.selIndex : -1;
+    const positive = rows.map((r, i) => ({ name: r[0], value: Number(r[1]) || 0, color: chartColor(i), idx: i })).filter(r => r.value > 0);
     const total = positive.reduce((s, r) => s + r.value, 0) || 1;
     const cx = 80;
     const cy = 80;
@@ -2598,7 +2609,7 @@
     const rIn = 42;
     let slices = '';
     if (positive.length === 1) {
-      slices = `<circle cx="${cx}" cy="${cy}" r="${(rOut + rIn) / 2}" fill="none" stroke="${positive[0].color}" stroke-width="${rOut - rIn}"/>`;
+      slices = `<circle class="md-inline-hit" data-inline-item="${positive[0].idx}" cx="${cx}" cy="${cy}" r="${(rOut + rIn) / 2}" fill="none" stroke="${positive[0].color}" stroke-width="${rOut - rIn}"/>` + (positive[0].idx === selIdx ? `<circle cx="${cx}" cy="${cy}" r="${rOut + 3}" fill="none" stroke="#F5A623" stroke-width="2.5" pointer-events="none"/>` : '');
     } else {
       let angle = -Math.PI / 2;
       slices = positive.map(r => {
@@ -2606,12 +2617,12 @@
         const gap = Math.min(0.02, sweep / 4);
         const d = donutSlicePath(cx, cy, rOut, rIn, angle + gap / 2, angle + sweep - gap / 2);
         angle += sweep;
-        return `<path d="${d}" fill="${r.color}"/>`;
+        return `<path class="md-inline-hit" data-inline-item="${r.idx}" d="${d}" fill="${r.color}" ${r.idx === selIdx ? 'stroke="#F5A623" stroke-width="3"' : ''}/>`;
       }).join('');
     }
-    const legend = positive.map(r => {
-      const pct = Math.round((r.value / total) * 1000) / 10;
-      return `<div class="md-pie-legend-row"><span class="md-pie-dot" style="background:${r.color}"></span>`
+    const legend = rows.map((row, idx) => ({ name: row[0], value: Number(row[1]) || 0, color: chartColor(idx), idx })).map(r => {
+      const pct = r.value > 0 ? Math.round((r.value / total) * 1000) / 10 : 0;
+      return `<div class="md-pie-legend-row md-inline-hit${r.idx === selIdx ? ' md-inline-selected-row' : ''}" data-inline-item="${r.idx}"><span class="md-pie-dot" style="background:${r.color}"></span>`
         + `<span class="md-pie-name">${escapeHtml(r.name)}</span>`
         + `<span class="md-pie-val">${escapeHtml(formatChartValue(r.value))}</span>`
         + `<span class="md-pie-pct">${pct}%</span></div>`;
@@ -2623,8 +2634,8 @@
   function buildTreeNodes(nodeRows) {
     const roots = [];
     const stack = [];
-    (nodeRows || []).forEach(([text, level]) => {
-      const node = { text: String(text == null ? '' : text), level, children: [], color: '#F5A623', path: '', descCount: 0 };
+    (nodeRows || []).forEach(([text, level], rowIdx) => {
+      const node = { text: String(text == null ? '' : text), level, idx: rowIdx, children: [], color: '#F5A623', path: '', descCount: 0 };
       while (stack.length && stack[stack.length - 1].level >= level) stack.pop();
       if (stack.length) stack[stack.length - 1].children.push(node);
       else roots.push(node);
@@ -2715,8 +2726,9 @@
       const isRoot = node.level === 0 && roots.length === 1;
       const fill = isRoot ? `url(#${gradId})` : node.color;
       const fillOpacity = isRoot ? 1 : 0.16;
-      shapes.push(`<rect x="${x.toFixed(1)}" y="${y.toFixed(1)}" width="${node.w.toFixed(1)}" height="${node.h}" rx="${Math.min(19, node.h / 2)}" fill="${fill}" fill-opacity="${fillOpacity}" stroke="${node.color}" stroke-width="1.6"/>`);
-      shapes.push(svgTextLines(x + node.w / 2, cy, node.lines, fontSize, isRoot ? '#241600' : 'currentColor', isRoot ? 800 : 650, isRoot ? '' : 'class="md-chart-label"'));
+      const nodeSel = options.selKind === 'node' && options.selIndex === node.idx;
+      shapes.push(`<g class="md-inline-hit" data-inline-node="${node.idx}"><rect x="${x.toFixed(1)}" y="${y.toFixed(1)}" width="${node.w.toFixed(1)}" height="${node.h}" rx="${Math.min(19, node.h / 2)}" fill="${fill}" fill-opacity="${fillOpacity}" stroke="${nodeSel ? '#F5A623' : node.color}" stroke-width="${nodeSel ? 3 : 1.6}"/>`
+        + svgTextLines(x + node.w / 2, cy, node.lines, fontSize, isRoot ? '#241600' : 'currentColor', isRoot ? 800 : 650, isRoot ? '' : 'class="md-chart-label"') + '</g>');
       if (node.children.length && options.interactive) {
         const bx = Math.min(W - 10, x + node.w - 1);
         const by = y + 1;
@@ -2789,7 +2801,10 @@
     const labelStep = Math.max(1, Math.ceil(rows.length / 7));
     rows.forEach((r, i) => {
       const [cx, cy] = pts[i];
-      parts.push(`<circle cx="${cx.toFixed(1)}" cy="${cy.toFixed(1)}" r="${rows.length > 24 ? 3 : 4.5}" class="md-line-dot"/>`);
+      const selPt = options.selKind === 'item' && options.selIndex === i;
+      parts.push(`<g class="md-inline-hit" data-inline-item="${i}"><circle cx="${cx.toFixed(1)}" cy="${cy.toFixed(1)}" r="17" fill="transparent"/>`
+        + (selPt ? `<circle cx="${cx.toFixed(1)}" cy="${cy.toFixed(1)}" r="10" fill="none" stroke="#F5A623" stroke-width="2.5"/>` : '')
+        + `<circle cx="${cx.toFixed(1)}" cy="${cy.toFixed(1)}" r="${rows.length > 24 ? 3 : 4.5}" class="md-line-dot"/></g>`);
       if (showValue(i)) {
         const vy = cy - 11 < 12 ? cy + 20 : cy - 11;
         parts.push(`<text x="${cx.toFixed(1)}" y="${vy.toFixed(1)}" text-anchor="middle" font-size="11.5" font-weight="700" class="md-chart-value">${escapeHtml(formatChartValue(r[1]))}</text>`);
@@ -2831,7 +2846,10 @@
     }
     const summary = `${parsed.year}年${parsed.month}月 · 打卡 ${st.count} 天 · 最长连续 ${st.longest} 天`
       + (isCurrentMonth && st.current > 0 ? ` · 当前连续 ${st.current} 天` : '');
-    return `<div class="md-heat-summary">${escapeHtml(summary)}</div>`
+    const monthNav = options.inlineSelected
+      ? `<div class="md-heat-monthnav"><button type="button" class="md-inline-mini" data-inline-act="heat-prev" aria-label="上个月">‹</button><span>${parsed.year}年${parsed.month}月</span><button type="button" class="md-inline-mini" data-inline-act="heat-next" aria-label="下个月">›</button></div>`
+      : '';
+    return monthNav + `<div class="md-heat-summary">${escapeHtml(summary)}</div>`
       + `<div class="md-heat-grid">${cells.join('')}</div>`
       + '<div class="md-heat-legend"><span>少</span>'
       + '<span class="md-heat-swatch md-heat-l0"></span><span class="md-heat-swatch md-heat-l1"></span>'
@@ -2839,27 +2857,46 @@
       + '<span>多</span></div>';
   }
 
-  function renderTimelineHtml(parsed) {
-    const items = parsed.events.map(ev => `
-      <div class="md-timeline-item">
+  function renderTimelineHtml(parsed, opts) {
+    const selIdx = opts && opts.selKind === 'event' ? opts.selIndex : -1;
+    const items = parsed.events.map((ev, i) => {
+      if (i === selIdx) {
+        return `<div class="md-timeline-item md-inline-selected-item" data-inline-event="${i}">
+        <div class="md-timeline-date"><input class="md-inline-input md-inline-date" data-inline-field="tl-date" type="date" value="${escapeHtml(/^\d{4}-\d{2}-\d{2}$/.test(ev[0]) ? ev[0] : '')}"></div>
+        <div class="md-timeline-dot"></div>
+        <div class="md-timeline-body">
+          <input class="md-inline-input" data-inline-field="tl-title" value="${escapeHtml(ev[1])}" placeholder="事件标题" autocomplete="off">
+          <input class="md-inline-input" data-inline-field="tl-note" value="${escapeHtml(ev[2] || '')}" placeholder="备注（可不填）" autocomplete="off">
+          <div class="md-inline-btnrow">
+            <button type="button" class="md-inline-btn" data-inline-act="tl-up">↑ 上移</button>
+            <button type="button" class="md-inline-btn" data-inline-act="tl-down">↓ 下移</button>
+            <button type="button" class="md-inline-btn danger" data-inline-act="tl-del">删除</button>
+          </div>
+        </div>
+      </div>`;
+      }
+      return `<div class="md-timeline-item md-inline-hit" data-inline-event="${i}">
         <div class="md-timeline-date">${escapeHtml(ev[0])}</div>
         <div class="md-timeline-dot"></div>
         <div class="md-timeline-body">
           <div class="md-timeline-title">${escapeHtml(ev[1])}</div>
           ${ev[2] ? `<div class="md-timeline-note">${escapeHtml(ev[2])}</div>` : ''}
         </div>
-      </div>`).join('');
-    return `<div class="md-timeline">${items}</div>`;
+      </div>`;
+    }).join('');
+    return `<div class="md-timeline">${items}</div>`
+      + '<button type="button" class="md-inline-add-end" data-inline-act="tl-add">＋ 添加事件</button>';
   }
 
-  function renderQuadrantHtml(parsed) {
+  function renderQuadrantHtml(parsed, opts) {
+    const selIdx = opts && opts.selKind === 'quad' ? opts.selIndex : -1;
     const cells = QUADRANT_DISPLAY_ORDER.map(qi => {
-      const names = parsed.items.filter(it => it[1] === qi).map(it => it[0]);
-      const pills = names.length
-        ? names.map(n => `<span class="md-quad-pill">${escapeHtml(n)}</span>`).join('')
+      const entries = parsed.items.map((it, idx) => ({ it, idx })).filter(e => e.it[1] === qi);
+      const pills = entries.length
+        ? entries.map(e => `<button type="button" class="md-quad-pill md-inline-hit${e.idx === selIdx ? ' md-inline-selected-pill' : ''}" data-inline-quad-item="${e.idx}">${escapeHtml(e.it[0])}</button>`).join('')
         : '<span class="md-quad-empty">暂无事项</span>';
       return `<div class="md-quad-cell md-quad-q${qi}">
-        <div class="md-quad-label" style="color:${QUADRANT_COLORS[qi]}">${QUADRANT_LABELS[qi]}</div>
+        <div class="md-quad-label" style="color:${QUADRANT_COLORS[qi]}">${QUADRANT_LABELS[qi]}<button type="button" class="md-quad-add" data-inline-act="quad-add" data-quad="${qi}" aria-label="在此象限添加事项">＋</button></div>
         <div class="md-quad-pills">${pills}</div>
       </div>`;
     }).join('');
@@ -2869,24 +2906,33 @@
   function renderChartInnerHtml(parsed, opts) {
     const options = opts || {};
     const titleHtml = parsed.title
-      ? `<div class="md-chart-title">${escapeHtml(parsed.title)}</div>`
+      ? `<div class="md-chart-title md-inline-hit" data-inline-title="1">${escapeHtml(parsed.title)}</div>`
       : '';
     let body = '';
     if (parsed.kind === 'tree') body = renderTreeSvg(parsed.nodes, options);
-    else if (parsed.type === 'pie') body = renderPieChartHtml(parsed.rows);
+    else if (parsed.type === 'pie') body = renderPieChartHtml(parsed.rows, options);
     else if (parsed.type === 'line') body = renderLineChartSvg(parsed.rows, options);
-    else if (parsed.type === 'heatmap') body = renderHeatmapHtml(parsed, options.interactive ? { dayAttr: 'data-heat-day' } : {});
-    else if (parsed.type === 'timeline') body = renderTimelineHtml(parsed);
-    else if (parsed.type === 'quadrant') body = renderQuadrantHtml(parsed);
-    else body = renderBarChartSvg(parsed.rows);
+    else if (parsed.type === 'heatmap') body = renderHeatmapHtml(parsed, options.interactive ? { dayAttr: 'data-heat-day', inlineSelected: !!options.inlineSelected } : {});
+    else if (parsed.type === 'timeline') body = renderTimelineHtml(parsed, options);
+    else if (parsed.type === 'quadrant') body = renderQuadrantHtml(parsed, options);
+    else body = renderBarChartSvg(parsed.rows, options);
     return titleHtml + body;
   }
 
   function renderChartBlockHtml(parsed, start, end) {
     const collapsed = ui.chartCollapsed || {};
-    return `<div class="md-chart-block md-copy-block" data-chart-block="1" data-raw-start="${start}" data-raw-end="${end}" role="button" aria-label="点击编辑图表">`
-      + `<span class="md-chart-edit-chip">✎ 编辑</span>`
-      + renderChartInnerHtml(parsed, { interactive: true, collapsed, blockKey: `L${start}` })
+    const sel = inlineSelFor(start);
+    const addBtn = ['bar', 'pie', 'line'].includes(parsed.type)
+      ? '<button type="button" class="md-inline-add-corner" data-inline-act="rows-add" aria-label="添加一项">＋</button>'
+      : '';
+    return `<div class="md-chart-block md-copy-block${sel ? ' md-inline-active' : ''}" data-chart-block="1" data-raw-start="${start}" data-raw-end="${end}" aria-label="图表，点元素直接修改">`
+      + addBtn
+      + renderChartInnerHtml(parsed, {
+        interactive: true, collapsed, blockKey: `L${start}`,
+        selKind: sel ? sel.kind : null, selIndex: sel ? sel.index : -1,
+        inlineSelected: !!sel
+      })
+      + inlineStripHtml(parsed, start)
       + '</div>';
   }
 
@@ -2924,418 +2970,526 @@
     return true;
   }
 
-  // 填表式图表编辑器：创建与修改共用同一界面，实时预览
-  function openChartEditor(opts) {
-    const options = opts || {};
-    const isEdit = options.mode === 'edit';
-    const now = new Date();
-    const todayStr = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
-    const draft = {
-      type: 'bar',
-      title: '',
-      rows: [['分类一', 100], ['分类二', 60], ['分类三', 30]],
-      treeRows: [['主题', 0], ['分支一', 1], ['分支二', 1]],
-      heatYearMonth: todayStr.slice(0, 7),
-      heatDays: {},
-      timelineRows: [[todayStr, '新事件', '']],
-      quadrantRows: [['待办事项', 0], ['长期目标', 1], ['临时事务', 2], ['可有可无', 3]]
-    };
-    const touched = { rows: false, tree: false, heat: false, timeline: false, quadrant: false };
-    if (isEdit && options.parsed) {
-      const parsed = options.parsed;
-      draft.type = parsed.type;
-      draft.title = parsed.title || '';
-      if (parsed.kind === 'tree') {
-        draft.treeRows = parsed.nodes.map(n => [n[0], n[1]]);
-        touched.tree = true;
-      } else if (parsed.type === 'heatmap') {
-        draft.heatYearMonth = `${parsed.year}-${String(parsed.month).padStart(2, '0')}`;
-        draft.heatDays = { ...parsed.days };
-        touched.heat = true;
-      } else if (parsed.type === 'timeline') {
-        draft.timelineRows = parsed.events.map(ev => [ev[0], ev[1], ev[2] || '']);
-        touched.timeline = true;
-      } else if (parsed.type === 'quadrant') {
-        draft.quadrantRows = parsed.items.map(it => [it[0], it[1]]);
-        touched.quadrant = true;
-      } else {
-        draft.rows = parsed.rows.map(r => [r[0], r[1]]);
-        touched.rows = true;
-      }
+  // ===== v1.14.0 图上直接编辑：点选图上元素，就地修改，不进表单界面 =====
+  function inlineSelFor(start) {
+    return ui.inlineSel && ui.inlineSel.start === start ? ui.inlineSel : null;
+  }
+
+  function clearInlineSel() {
+    ui.inlineSel = null;
+    ui.inlineFocusField = null;
+    ui.inlineFlashEditing = false;
+  }
+
+  function selectInline(start, kind, index, focusField) {
+    ui.inlineSel = { start, kind: kind || 'chart', index: index == null ? -1 : index, deleteArmed: null };
+    ui.inlineFocusField = focusField || null;
+  }
+
+  // ---- 纯操作函数（可单测）：输入不被修改，返回新数据与新选中下标 ----
+  function treeSubtreeEnd(nodes, idx) {
+    let end = idx + 1;
+    while (end < nodes.length && nodes[end][1] > nodes[idx][1]) end++;
+    return end;
+  }
+
+  function inlineTreeAddChild(nodes, idx) {
+    const next = nodes.map(n => [n[0], n[1]]);
+    const at = treeSubtreeEnd(next, idx);
+    next.splice(at, 0, ['新节点', next[idx][1] + 1]);
+    return { nodes: next, selIndex: at };
+  }
+
+  function inlineTreeAddSibling(nodes, idx) {
+    const next = nodes.map(n => [n[0], n[1]]);
+    const at = treeSubtreeEnd(next, idx);
+    next.splice(at, 0, ['新节点', next[idx][1]]);
+    return { nodes: next, selIndex: at };
+  }
+
+  function inlineTreeDelete(nodes, idx) {
+    const next = nodes.map(n => [n[0], n[1]]);
+    const end = treeSubtreeEnd(next, idx);
+    next.splice(idx, end - idx);
+    return { nodes: next, selIndex: Math.max(0, Math.min(idx, next.length - 1)) };
+  }
+
+  function inlineTreeRename(nodes, idx, name) {
+    const next = nodes.map(n => [n[0], n[1]]);
+    if (next[idx]) next[idx][0] = String(name || '').trim() || '新节点';
+    return { nodes: next, selIndex: idx };
+  }
+
+  function inlineRowsAdd(rows) {
+    const next = rows.map(r => [r[0], r[1]]);
+    next.push([`分类${next.length + 1}`, 20]);
+    return { rows: next, selIndex: next.length - 1 };
+  }
+
+  function inlineRowsDelete(rows, idx) {
+    const next = rows.map(r => [r[0], r[1]]);
+    next.splice(idx, 1);
+    return { rows: next, selIndex: Math.max(0, Math.min(idx, next.length - 1)) };
+  }
+
+  function inlineRowsUpdate(rows, idx, name, value, type) {
+    const next = rows.map(r => [r[0], r[1]]);
+    if (!next[idx]) return { rows: next, selIndex: idx, ok: false };
+    const num = Number(value);
+    if (!Number.isFinite(num)) return { rows: next, selIndex: idx, ok: false };
+    next[idx][0] = String(name || '').trim() || `分类${idx + 1}`;
+    next[idx][1] = type === 'pie' ? Math.max(0, num) : num;
+    return { rows: next, selIndex: idx, ok: true };
+  }
+
+  function inlineSwitchRowsType(rows, nextType) {
+    let next = rows.map(r => [r[0], Number(r[1]) || 0]);
+    if (nextType === 'pie') {
+      next = next.map(r => [r[0], Math.max(0, r[1])]);
+      if (!next.some(r => r[1] > 0)) next = next.map((r, i) => [r[0], [100, 60, 30][i] || 20]);
     }
-    let deleteArmed = false;
-
-    const draftParsed = () => {
-      if (draft.type === 'tree') {
-        const nodes = draft.treeRows.filter(n => String(n[0]).trim()).map(n => [String(n[0]).trim(), n[1]]);
-        if (!nodes.length) return null;
-        nodes[0][1] = 0;
-        for (let i = 1; i < nodes.length; i++) {
-          nodes[i][1] = Math.max(1, Math.min(nodes[i][1], nodes[i - 1][1] + 1));
-        }
-        return { kind: 'tree', type: 'tree', title: draft.title.trim(), nodes };
-      }
-      if (draft.type === 'heatmap') {
-        const ym = String(draft.heatYearMonth || '').match(/^(\d{4})-(\d{2})$/);
-        if (!ym) return null;
-        const year = Number(ym[1]);
-        const month = Number(ym[2]);
-        if (month < 1 || month > 12) return null;
-        const dim = daysInMonth(year, month);
-        const days = {};
-        Object.keys(draft.heatDays || {}).forEach(k => {
-          const d = Number(k);
-          const level = Math.min(3, Number(draft.heatDays[k]) || 0);
-          if (d >= 1 && d <= dim && level > 0) days[d] = level;
-        });
-        return { kind: 'chart', type: 'heatmap', title: draft.title.trim(), year, month, days };
-      }
-      if (draft.type === 'timeline') {
-        const events = draft.timelineRows
-          .filter(ev => String(ev[1]).trim())
-          .map(ev => [String(ev[0]).trim() || todayStr, String(ev[1]).trim(), String(ev[2] || '').trim()]);
-        if (!events.length) return null;
-        return { kind: 'chart', type: 'timeline', title: draft.title.trim(), events };
-      }
-      if (draft.type === 'quadrant') {
-        const items = draft.quadrantRows
-          .filter(it => String(it[0]).trim())
-          .map(it => [String(it[0]).trim(), Math.max(0, Math.min(3, Number(it[1]) || 0))]);
-        return { kind: 'chart', type: 'quadrant', title: draft.title.trim(), items };
-      }
-      const rows = draft.rows
-        .filter(r => String(r[0]).trim() && Number.isFinite(Number(r[1])))
-        .map(r => [String(r[0]).trim(), Number(r[1])]);
-      if (!rows.length) return null;
-      if (draft.type === 'pie' && !rows.some(r => r[1] > 0)) return null;
-      return { kind: 'chart', type: draft.type, title: draft.title.trim(), rows };
-    };
-
-    const renderForm = () => {
-      const typeBtn = (type, label) =>
-        `<button type="button" class="chart-type-btn ${draft.type === type ? 'active' : ''}" data-chart-type="${type}">${label}</button>`;
-      let rowsHtml = '';
-      let addLabel = '＋ 添加一项数据';
-      if (draft.type === 'tree') {
-        addLabel = '＋ 添加一个节点';
-        rowsHtml = draft.treeRows.map((n, i) => `
-          <div class="chart-form-row" style="margin-left:${Math.min(n[1], 6) * 18}px">
-            <span class="chart-form-dot" style="background:${n[1] === 0 ? '#F5A623' : chartColor(Math.max(1, n[1]))}"></span>
-            <input class="chart-form-input" data-tree-name="${i}" value="${escapeHtml(n[0])}" placeholder="节点名称" autocomplete="off">
-            <button type="button" class="chart-form-mini" data-tree-out="${i}" aria-label="提升一级">‹</button>
-            <button type="button" class="chart-form-mini" data-tree-in="${i}" aria-label="降为子级">›</button>
-            <button type="button" class="chart-form-mini" data-tree-child="${i}" aria-label="添加子节点">＋</button>
-            <button type="button" class="chart-form-mini" data-tree-del="${i}" aria-label="删除节点">×</button>
-          </div>`).join('')
-          + '<p class="chart-form-tip">‹ › 调整层级，＋ 给这个节点添加子节点，可以一直分叉下去。</p>';
-      } else if (draft.type === 'heatmap') {
-        addLabel = '清空本月打卡';
-        const parsed = draftParsed();
-        rowsHtml = `
-          <div class="chart-form-row">
-            <span class="chart-form-dot" style="background:#F5A623"></span>
-            <input class="chart-form-input" id="chartHeatMonth" type="month" value="${escapeHtml(draft.heatYearMonth)}">
-          </div>
-          ${parsed ? renderHeatmapHtml(parsed, { dayAttr: 'data-heat-form-day' }) : ''}
-          <p class="chart-form-tip">点日期格子切换强度：无 → 浅 → 中 → 深 → 无。</p>`;
-      } else if (draft.type === 'timeline') {
-        addLabel = '＋ 添加一个事件';
-        rowsHtml = draft.timelineRows.map((ev, i) => `
-          <div class="chart-form-event">
-            <div class="chart-form-row">
-              <input class="chart-form-input chart-form-date" data-tl-date="${i}" type="date" value="${escapeHtml(/^\d{4}-\d{2}-\d{2}$/.test(ev[0]) ? ev[0] : '')}">
-              <input class="chart-form-input" data-tl-title="${i}" value="${escapeHtml(ev[1])}" placeholder="事件标题" autocomplete="off">
-              <button type="button" class="chart-form-mini" data-tl-up="${i}" aria-label="上移">↑</button>
-              <button type="button" class="chart-form-mini" data-tl-down="${i}" aria-label="下移">↓</button>
-              <button type="button" class="chart-form-mini" data-tl-del="${i}" aria-label="删除事件">×</button>
-            </div>
-            <input class="chart-form-input chart-form-note" data-tl-note="${i}" value="${escapeHtml(ev[2] || '')}" placeholder="备注（可不填）" autocomplete="off">
-          </div>`).join('')
-          + '<p class="chart-form-tip">↑ ↓ 调整顺序，时间轴按这里的顺序从上到下显示。</p>';
-      } else if (draft.type === 'quadrant') {
-        addLabel = '＋ 添加一个事项';
-        rowsHtml = draft.quadrantRows.map((it, i) => `
-          <div class="chart-form-row">
-            <span class="chart-form-dot" style="background:${QUADRANT_COLORS[it[1]]}"></span>
-            <input class="chart-form-input" data-quad-name="${i}" value="${escapeHtml(it[0])}" placeholder="事项名称" autocomplete="off">
-            <select class="chart-form-input chart-form-select" data-quad-q="${i}">
-              ${QUADRANT_LABELS.map((label, qi) => `<option value="${qi}"${qi === it[1] ? ' selected' : ''}>${label}</option>`).join('')}
-            </select>
-            <button type="button" class="chart-form-mini" data-quad-del="${i}" aria-label="删除事项">×</button>
-          </div>`).join('');
-      } else {
-        rowsHtml = draft.rows.map((r, i) => `
-          <div class="chart-form-row">
-            <span class="chart-form-dot" style="background:${chartColor(i)}"></span>
-            <input class="chart-form-input" data-row-name="${i}" value="${escapeHtml(r[0])}" placeholder="名称" autocomplete="off">
-            <input class="chart-form-input chart-form-value" data-row-value="${i}" type="number" inputmode="decimal" value="${escapeHtml(r[1])}" placeholder="数值">
-            <button type="button" class="chart-form-mini" data-row-del="${i}" aria-label="删除这一项">×</button>
-          </div>`).join('');
-      }
-
-      showModal(
-        `<div class="sheet chart-editor-sheet">
-          <div class="sheet-handle"></div>
-          <div class="sheet-header">
-            <h3 class="sheet-title">${isEdit ? '编辑图表' : '插入图表'}</h3>
-            <button class="pill-action-btn" id="chartCancel">取消</button>
-          </div>
-          <div class="chart-type-seg">${typeBtn('bar', '柱状图')}${typeBtn('pie', '饼图')}${typeBtn('line', '折线图')}${typeBtn('tree', '树状图')}${typeBtn('heatmap', '热力图')}${typeBtn('timeline', '时间轴')}${typeBtn('quadrant', '四象限')}</div>
-          <input class="chart-form-input chart-form-title" id="chartTitleInput" value="${escapeHtml(draft.title)}" placeholder="图表标题（可不填）" autocomplete="off">
-          <div class="chart-form-rows">${rowsHtml}</div>
-          <button type="button" class="chart-form-add" id="chartAddRow">${addLabel}</button>
-          <div class="chart-form-preview-label">实时预览 · 自动适配屏幕宽度</div>
-          <div class="chart-form-preview md-chart-block" id="chartPreview"></div>
-          <div class="sheet-btn-row chart-form-actions">
-            ${isEdit ? `<button class="pill-action-btn danger" id="chartDelete">${deleteArmed ? '确认删除？' : '删除图表'}</button>` : ''}
-            <span class="chart-form-spacer"></span>
-            <button class="pill-action-btn primary" id="chartSave">${isEdit ? '保存修改' : '插入笔记'}</button>
-          </div>
-        </div>`
-      );
-
-      const previewEl = $('chartPreview');
-      const refreshPreview = () => {
-        const parsed = draftParsed();
-        previewEl.innerHTML = parsed
-          ? renderChartInnerHtml(parsed, { interactive: false, blockKey: 'form' })
-          : '<p class="chart-form-empty">填好内容后，这里会显示预览。</p>';
-      };
-      refreshPreview();
-
-      $('chartCancel').onclick = closeModal;
-      $('chartTitleInput').oninput = e => {
-        draft.title = e.target.value;
-        refreshPreview();
-      };
-      document.querySelectorAll('[data-chart-type]').forEach(btn => {
-        btn.onclick = () => {
-          const next = btn.getAttribute('data-chart-type');
-          if (next === draft.type) return;
-          // 不兼容类型之间切换时，用已有名称播种默认值；已填过的数据保留在会话内
-          if (next === 'tree' && !touched.tree && draft.rows.length) {
-            draft.treeRows = [[draft.title.trim() || '主题', 0], ...draft.rows.map(r => [String(r[0]), 1])];
-          }
-          if (['bar', 'pie', 'line'].includes(next) && !touched.rows && draft.treeRows.length > 1) {
-            draft.rows = draft.treeRows.filter(n => n[1] === 1).map((n, i) => [String(n[0]), [100, 60, 30][i] || 20]);
-            if (!draft.rows.length) draft.rows = [['分类一', 100]];
-          }
-          if (next === 'timeline' && !touched.timeline && draft.rows.length) {
-            draft.timelineRows = draft.rows.map(r => [todayStr, String(r[0]), '']);
-          }
-          if (next === 'quadrant' && !touched.quadrant && draft.rows.length) {
-            draft.quadrantRows = draft.rows.map((r, i) => [String(r[0]), i % 4]);
-          }
-          draft.type = next;
-          deleteArmed = false;
-          renderForm();
-        };
-      });
-      $('chartAddRow').onclick = () => {
-        if (draft.type === 'tree') {
-          draft.treeRows.push(['新节点', 1]);
-          touched.tree = true;
-        } else if (draft.type === 'heatmap') {
-          draft.heatDays = {};
-          touched.heat = true;
-        } else if (draft.type === 'timeline') {
-          draft.timelineRows.push([todayStr, '新事件', '']);
-          touched.timeline = true;
-        } else if (draft.type === 'quadrant') {
-          draft.quadrantRows.push(['新事项', 0]);
-          touched.quadrant = true;
-        } else {
-          draft.rows.push([`分类${draft.rows.length + 1}`, 20]);
-          touched.rows = true;
-        }
-        renderForm();
-      };
-
-      document.querySelectorAll('[data-row-name]').forEach(inp => {
-        inp.oninput = () => {
-          draft.rows[Number(inp.getAttribute('data-row-name'))][0] = inp.value;
-          touched.rows = true;
-          refreshPreview();
-        };
-      });
-      document.querySelectorAll('[data-row-value]').forEach(inp => {
-        inp.oninput = () => {
-          draft.rows[Number(inp.getAttribute('data-row-value'))][1] = inp.value === '' ? '' : Number(inp.value);
-          touched.rows = true;
-          refreshPreview();
-        };
-      });
-      document.querySelectorAll('[data-row-del]').forEach(btn => {
-        btn.onclick = () => {
-          draft.rows.splice(Number(btn.getAttribute('data-row-del')), 1);
-          touched.rows = true;
-          renderForm();
-        };
-      });
-      document.querySelectorAll('[data-tree-name]').forEach(inp => {
-        inp.oninput = () => {
-          draft.treeRows[Number(inp.getAttribute('data-tree-name'))][0] = inp.value;
-          touched.tree = true;
-          refreshPreview();
-        };
-      });
-      const bindBtn = (attr, fn) => {
-        document.querySelectorAll(`[${attr}]`).forEach(btn => {
-          btn.onclick = () => {
-            fn(Number(btn.getAttribute(attr)));
-            renderForm();
-          };
-        });
-      };
-      bindBtn('data-tree-out', i => {
-        touched.tree = true;
-        if (i > 0) draft.treeRows[i][1] = Math.max(1, draft.treeRows[i][1] - 1);
-      });
-      bindBtn('data-tree-in', i => {
-        touched.tree = true;
-        if (i > 0) draft.treeRows[i][1] = Math.min(draft.treeRows[i - 1][1] + 1, draft.treeRows[i][1] + 1);
-      });
-      bindBtn('data-tree-child', i => {
-        touched.tree = true;
-        draft.treeRows.splice(i + 1, 0, ['新节点', draft.treeRows[i][1] + 1]);
-      });
-      bindBtn('data-tree-del', i => {
-        touched.tree = true;
-        if (draft.treeRows.length > 1) draft.treeRows.splice(i, 1);
-      });
-
-      if (draft.type === 'heatmap') {
-        const monthInput = $('chartHeatMonth');
-        if (monthInput) {
-          monthInput.onchange = () => {
-            if (/^\d{4}-\d{2}$/.test(monthInput.value)) {
-              draft.heatYearMonth = monthInput.value;
-              touched.heat = true;
-              renderForm();
-            }
-          };
-        }
-        document.querySelectorAll('[data-heat-form-day]').forEach(cell => {
-          cell.onclick = () => {
-            const day = Number(cell.getAttribute('data-heat-form-day'));
-            const next = ((draft.heatDays[day] || 0) + 1) % 4;
-            if (next === 0) delete draft.heatDays[day];
-            else draft.heatDays[day] = next;
-            touched.heat = true;
-            renderForm();
-          };
-        });
-      }
-
-      const bindInput = (attr, fn) => {
-        document.querySelectorAll(`[${attr}]`).forEach(inp => {
-          inp.oninput = () => {
-            fn(Number(inp.getAttribute(attr)), inp.value);
-            refreshPreview();
-          };
-        });
-      };
-      bindInput('data-tl-date', (i, v) => { draft.timelineRows[i][0] = v; touched.timeline = true; });
-      bindInput('data-tl-title', (i, v) => { draft.timelineRows[i][1] = v; touched.timeline = true; });
-      bindInput('data-tl-note', (i, v) => { draft.timelineRows[i][2] = v; touched.timeline = true; });
-      bindBtn('data-tl-up', i => {
-        touched.timeline = true;
-        if (i > 0) [draft.timelineRows[i - 1], draft.timelineRows[i]] = [draft.timelineRows[i], draft.timelineRows[i - 1]];
-      });
-      bindBtn('data-tl-down', i => {
-        touched.timeline = true;
-        if (i < draft.timelineRows.length - 1) [draft.timelineRows[i + 1], draft.timelineRows[i]] = [draft.timelineRows[i], draft.timelineRows[i + 1]];
-      });
-      bindBtn('data-tl-del', i => {
-        touched.timeline = true;
-        if (draft.timelineRows.length > 1) draft.timelineRows.splice(i, 1);
-      });
-
-      bindInput('data-quad-name', (i, v) => { draft.quadrantRows[i][0] = v; touched.quadrant = true; });
-      document.querySelectorAll('[data-quad-q]').forEach(sel => {
-        sel.onchange = () => {
-          draft.quadrantRows[Number(sel.getAttribute('data-quad-q'))][1] = Number(sel.value);
-          touched.quadrant = true;
-          renderForm();
-        };
-      });
-      bindBtn('data-quad-del', i => {
-        touched.quadrant = true;
-        draft.quadrantRows.splice(i, 1);
-      });
-
-      if (isEdit) {
-        $('chartDelete').onclick = () => {
-          if (!deleteArmed) {
-            deleteArmed = true;
-            renderForm();
-            return;
-          }
-          closeModal();
-          if (replaceChartBlockLines(options.start, options.end, null)) showToast('已删除图表');
-        };
-      }
-      $('chartSave').onclick = () => {
-        const parsed = draftParsed();
-        if (!parsed) {
-          showToast(draft.type === 'pie'
-            ? '饼图至少需要一项大于 0 的数据'
-            : draft.type === 'timeline' ? '请先填好事件标题' : '请先填好名称和数值');
-          return;
-        }
-        let cleanDraft;
-        if (parsed.kind === 'tree') {
-          cleanDraft = { type: 'tree', title: parsed.title, treeRows: parsed.nodes };
-        } else if (parsed.type === 'heatmap') {
-          cleanDraft = {
-            type: 'heatmap', title: parsed.title,
-            heatYearMonth: `${parsed.year}-${String(parsed.month).padStart(2, '0')}`,
-            heatDays: parsed.days
-          };
-        } else if (parsed.type === 'timeline') {
-          cleanDraft = { type: 'timeline', title: parsed.title, timelineRows: parsed.events };
-        } else if (parsed.type === 'quadrant') {
-          cleanDraft = { type: 'quadrant', title: parsed.title, quadrantRows: parsed.items };
-        } else {
-          cleanDraft = { type: parsed.type, title: parsed.title, rows: parsed.rows };
-        }
-        const blockText = serializeChartBlock(cleanDraft);
-        closeModal();
-        if (isEdit) {
-          if (replaceChartBlockLines(options.start, options.end, blockText)) showToast('图表已更新');
-        } else if (isWysiwygMode()) {
-          insertWysBlock(blockText);
-          showToast('已插入图表，点按图表可修改');
-        } else {
-          insertChartAtCursor(blockText);
-          $('editorBody').focus();
-          showToast('已插入图表，点按图表可修改');
-        }
-      };
-    };
-
-    renderForm();
+    return next;
   }
 
-  function openInsertChartEditor() {
-    if (ui.editorPreviewMode) return;
-    openChartEditor({ mode: 'insert' });
+  function inlineTimelineAdd(events, todayStr) {
+    const next = events.map(ev => [ev[0], ev[1], ev[2] || '']);
+    next.push([todayStr, '新事件', '']);
+    return { events: next, selIndex: next.length - 1 };
   }
 
-  function openEditChartAtBlock(blockEl) {
+  function inlineTimelineUpdate(events, idx, date, title, note, todayStr) {
+    const next = events.map(ev => [ev[0], ev[1], ev[2] || '']);
+    if (next[idx]) {
+      next[idx] = [String(date || '').trim() || todayStr, String(title || '').trim() || '新事件', String(note || '').trim()];
+    }
+    return { events: next, selIndex: idx };
+  }
+
+  function inlineTimelineDelete(events, idx) {
+    const next = events.map(ev => [ev[0], ev[1], ev[2] || '']);
+    next.splice(idx, 1);
+    return { events: next, selIndex: Math.max(0, Math.min(idx, next.length - 1)) };
+  }
+
+  function inlineTimelineMove(events, idx, delta) {
+    const next = events.map(ev => [ev[0], ev[1], ev[2] || '']);
+    const to = idx + delta;
+    if (to < 0 || to >= next.length) return { events: next, selIndex: idx };
+    [next[idx], next[to]] = [next[to], next[idx]];
+    return { events: next, selIndex: to };
+  }
+
+  function inlineQuadrantAdd(items, qi) {
+    const next = items.map(it => [it[0], it[1]]);
+    next.push(['新事项', Math.max(0, Math.min(3, qi || 0))]);
+    return { items: next, selIndex: next.length - 1 };
+  }
+
+  function inlineQuadrantMove(items, idx, qi) {
+    const next = items.map(it => [it[0], it[1]]);
+    if (next[idx]) next[idx][1] = Math.max(0, Math.min(3, qi));
+    return { items: next, selIndex: idx };
+  }
+
+  function inlineQuadrantDelete(items, idx) {
+    const next = items.map(it => [it[0], it[1]]);
+    next.splice(idx, 1);
+    return { items: next, selIndex: Math.max(0, Math.min(idx, next.length - 1)) };
+  }
+
+  function inlineQuadrantRename(items, idx, name) {
+    const next = items.map(it => [it[0], it[1]]);
+    if (next[idx]) next[idx][0] = String(name || '').trim() || '新事项';
+    return { items: next, selIndex: idx };
+  }
+
+  function inlineFlashAdd(cards) {
+    const next = cards.map(c => [c[0], c[1]]);
+    next.push(['新问题', '新答案']);
+    return { cards: next, selIndex: next.length - 1 };
+  }
+
+  function inlineFlashEdit(cards, idx, front, back) {
+    const next = cards.map(c => [c[0], c[1]]);
+    if (next[idx]) {
+      next[idx] = [String(front == null ? next[idx][0] : front).trim() || '新问题',
+        String(back == null ? next[idx][1] : back).trim()];
+    }
+    return { cards: next, selIndex: idx };
+  }
+
+  function inlineFlashDelete(cards, idx) {
+    const next = cards.map(c => [c[0], c[1]]);
+    next.splice(idx, 1);
+    return { cards: next, selIndex: Math.max(0, Math.min(idx, next.length - 1)) };
+  }
+
+  function inlineHeatShiftMonth(year, month, delta, days) {
+    let y = year;
+    let m = month + delta;
+    while (m < 1) { m += 12; y--; }
+    while (m > 12) { m -= 12; y++; }
+    const dim = daysInMonth(y, m);
+    const nextDays = {};
+    Object.keys(days || {}).forEach(k => {
+      const d = Number(k);
+      if (d >= 1 && d <= dim && days[k] > 0) nextDays[d] = Math.min(3, days[k]);
+    });
+    return { year: y, month: m, days: nextDays };
+  }
+
+  function draftFromParsed(parsed) {
+    if (parsed.kind === 'tree') return { type: 'tree', title: parsed.title || '', treeRows: parsed.nodes.map(n => [n[0], n[1]]) };
+    if (parsed.kind === 'flashcard') return { type: 'flashcard', title: parsed.title || '', cards: parsed.cards.map(c => [c[0], c[1]]) };
+    if (parsed.type === 'heatmap') {
+      return { type: 'heatmap', title: parsed.title || '', heatYearMonth: `${parsed.year}-${String(parsed.month).padStart(2, '0')}`, heatDays: { ...parsed.days } };
+    }
+    if (parsed.type === 'timeline') return { type: 'timeline', title: parsed.title || '', timelineRows: parsed.events.map(ev => [ev[0], ev[1], ev[2] || '']) };
+    if (parsed.type === 'quadrant') return { type: 'quadrant', title: parsed.title || '', quadrantRows: parsed.items.map(it => [it[0], it[1]]) };
+    return { type: parsed.type, title: parsed.title || '', rows: parsed.rows.map(r => [r[0], r[1]]) };
+  }
+
+  function serializeInlineDraft(draft) {
+    return draft.type === 'flashcard' ? serializeFlashcardBlock(draft) : serializeChartBlock(draft);
+  }
+
+  function parsedFromBlockEl(blockEl) {
     const start = Number(blockEl.getAttribute('data-raw-start'));
     const end = Number(blockEl.getAttribute('data-raw-end'));
     const lines = $('editorBody').value.split(/\r?\n/);
-    if (Number.isNaN(start) || Number.isNaN(end) || start < 0 || end >= lines.length) return;
-    const fence = lines[start].trim().match(/^```\s*([A-Za-z]+)?/);
-    const parsed = parseChartBlock(fence ? fence[1] : '', lines.slice(start + 1, end));
-    if (!parsed) return;
-    openChartEditor({ mode: 'edit', parsed, start, end });
+    if (Number.isNaN(start) || Number.isNaN(end) || start < 0 || end >= lines.length) return null;
+    const fence = (lines[start] || '').trim().match(/^```\s*([A-Za-z]+)?/);
+    const lang = fence ? fence[1] : '';
+    const parsed = parseChartBlock(lang, lines.slice(start + 1, end))
+      || parseFlashcardBlock(lang, lines.slice(start + 1, end));
+    return parsed ? { parsed, start, end } : null;
+  }
+
+  function commitInlineDraft(start, end, draft, nextSel, focusField) {
+    if (nextSel) ui.inlineSel = { deleteArmed: null, ...nextSel, start };
+    ui.inlineFocusField = focusField || null;
+    replaceChartBlockLines(start, end, serializeInlineDraft(draft));
+  }
+
+  function deleteInlineBlock(start, end, label) {
+    clearInlineSel();
+    if (replaceChartBlockLines(start, end, null)) showToast(`已删除${label || '图表'}（可撤销）`);
+  }
+
+  // 把图内输入框当前值读回 draft（点按钮前先合并，避免丢字）
+  function applyInlineInputs(blockEl, draft, sel) {
+    if (!blockEl) return draft;
+    const q = f => blockEl.querySelector(`[data-inline-field="${f}"]`);
+    const titleInp = q('title');
+    if (titleInp) draft.title = titleInp.value.trim();
+    if (draft.rows && sel && sel.kind === 'item' && draft.rows[sel.index]) {
+      const nameInp = q('name');
+      const valInp = q('value');
+      const r = inlineRowsUpdate(draft.rows, sel.index,
+        nameInp ? nameInp.value : draft.rows[sel.index][0],
+        valInp ? valInp.value : draft.rows[sel.index][1], draft.type);
+      if (r.ok) draft.rows = r.rows;
+    }
+    if (draft.treeRows && sel && sel.kind === 'node') {
+      const inp = q('tree-name');
+      if (inp) draft.treeRows = inlineTreeRename(draft.treeRows, sel.index, inp.value).nodes;
+    }
+    if (draft.timelineRows && sel && sel.kind === 'event') {
+      const d = q('tl-date');
+      const t = q('tl-title');
+      const n = q('tl-note');
+      if (d || t || n) {
+        const now = new Date();
+        const todayStr = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
+        draft.timelineRows = inlineTimelineUpdate(draft.timelineRows, sel.index,
+          d ? d.value : draft.timelineRows[sel.index][0],
+          t ? t.value : draft.timelineRows[sel.index][1],
+          n ? n.value : draft.timelineRows[sel.index][2], todayStr).events;
+      }
+    }
+    if (draft.quadrantRows && sel && sel.kind === 'quad') {
+      const inp = q('quad-name');
+      if (inp) draft.quadrantRows = inlineQuadrantRename(draft.quadrantRows, sel.index, inp.value).items;
+    }
+    if (draft.cards && sel && sel.kind === 'card') {
+      const front = q('flash-front');
+      const back = q('flash-back');
+      if (front || back) {
+        draft.cards = inlineFlashEdit(draft.cards, sel.index,
+          front ? front.value : null, back ? back.value : null).cards;
+      }
+    }
+    return draft;
+  }
+
+  function inlineStripHtml(parsed, start) {
+    const sel = inlineSelFor(start);
+    if (!sel) return '';
+    const armed = sel.deleteArmed === 'chart';
+    const delChartBtn = `<button type="button" class="md-inline-btn danger" data-inline-act="delete-chart">${armed ? '确认删除整图？' : '删除整图'}</button>`;
+    const doneBtn = '<button type="button" class="md-inline-btn md-inline-done" data-inline-act="done" aria-label="完成编辑">✓</button>';
+    const titleRow = `<div class="md-inline-row"><input class="md-inline-input" data-inline-field="title" value="${escapeHtml(parsed.title || '')}" placeholder="图表标题（可不填）" autocomplete="off">${doneBtn}</div>`;
+    let body = '';
+    if (parsed.kind === 'tree') {
+      if (sel.kind === 'node' && parsed.nodes[sel.index]) {
+        const roots = buildTreeNodes(parsed.nodes);
+        let nodePath = '';
+        const findPath = node => {
+          if (node.idx === sel.index) nodePath = node.path;
+          node.children.forEach(findPath);
+        };
+        roots.forEach(findPath);
+        const collapsed = !!(ui.chartCollapsed || {})[`L${start}:${nodePath}`];
+        const hasKids = sel.index + 1 < parsed.nodes.length && parsed.nodes[sel.index + 1][1] > parsed.nodes[sel.index][1];
+        body = `<div class="md-inline-row"><input class="md-inline-input" data-inline-field="tree-name" value="${escapeHtml(parsed.nodes[sel.index][0])}" placeholder="节点名称" autocomplete="off">${doneBtn}</div>`
+          + '<div class="md-inline-btnrow">'
+          + '<button type="button" class="md-inline-btn" data-inline-act="tree-child">＋子节点</button>'
+          + '<button type="button" class="md-inline-btn" data-inline-act="tree-sibling">＋同级</button>'
+          + (hasKids ? `<button type="button" class="md-inline-btn" data-inline-act="tree-toggle">${collapsed ? '展开' : '折叠'}</button>` : '')
+          + `<button type="button" class="md-inline-btn danger" data-inline-act="tree-del">${sel.deleteArmed === 'node' ? '确认删除？' : '删除节点'}</button>`
+          + '</div>';
+      } else {
+        body = titleRow + '<div class="md-inline-btnrow"><span class="md-inline-hint">点节点直接改名、加子节点</span>' + delChartBtn + '</div>';
+      }
+    } else if (parsed.type === 'heatmap') {
+      body = titleRow + '<div class="md-inline-btnrow"><span class="md-inline-hint">点日期格子打卡，‹ › 换月份</span>' + delChartBtn + '</div>';
+    } else if (parsed.type === 'timeline') {
+      body = titleRow + '<div class="md-inline-btnrow"><button type="button" class="md-inline-btn" data-inline-act="tl-add">＋添加事件</button>' + delChartBtn + '</div>';
+    } else if (parsed.type === 'quadrant') {
+      if (sel.kind === 'quad' && parsed.items[sel.index]) {
+        const moveBtns = QUADRANT_LABELS.map((label, qi) =>
+          `<button type="button" class="md-inline-btn md-inline-quad-move${qi === parsed.items[sel.index][1] ? ' active' : ''}" data-inline-act="quad-move" data-quad="${qi}" style="--quad-color:${QUADRANT_COLORS[qi]}">${label}</button>`).join('');
+        body = `<div class="md-inline-row"><input class="md-inline-input" data-inline-field="quad-name" value="${escapeHtml(parsed.items[sel.index][0])}" placeholder="事项名称" autocomplete="off">${doneBtn}</div>`
+          + `<div class="md-inline-btnrow md-inline-quad-moves">${moveBtns}</div>`
+          + '<div class="md-inline-btnrow"><button type="button" class="md-inline-btn danger" data-inline-act="quad-del">删除事项</button>' + delChartBtn + '</div>';
+      } else {
+        body = titleRow + '<div class="md-inline-btnrow"><span class="md-inline-hint">点事项改名或移动象限，＋ 添加</span>' + delChartBtn + '</div>';
+      }
+    } else {
+      // 柱状 / 饼图 / 折线
+      const typeSeg = ['bar', 'pie', 'line'].map(t =>
+        `<button type="button" class="md-inline-type-btn${parsed.type === t ? ' active' : ''}" data-inline-act="switch-type" data-type="${t}">${{ bar: '柱状', pie: '饼图', line: '折线' }[t]}</button>`).join('');
+      if (sel.kind === 'item' && parsed.rows[sel.index]) {
+        body = `<div class="md-inline-row">
+            <input class="md-inline-input" data-inline-field="name" value="${escapeHtml(parsed.rows[sel.index][0])}" placeholder="名称" autocomplete="off">
+            <button type="button" class="md-inline-step" data-inline-act="value-dec" aria-label="减小数值">−</button>
+            <input class="md-inline-input md-inline-value" data-inline-field="value" type="number" inputmode="decimal" value="${escapeHtml(formatChartValue(parsed.rows[sel.index][1]))}" placeholder="数值">
+            <button type="button" class="md-inline-step" data-inline-act="value-inc" aria-label="增大数值">＋</button>
+            ${doneBtn}
+          </div>`
+          + `<div class="md-inline-btnrow"><span class="md-inline-typeseg">${typeSeg}</span>`
+          + '<button type="button" class="md-inline-btn" data-inline-act="rows-add">＋添加一项</button>'
+          + `<button type="button" class="md-inline-btn danger" data-inline-act="rows-del">${sel.deleteArmed === 'item' ? '确认删除整图？' : '删除此项'}</button>`
+          + '</div>';
+      } else {
+        body = titleRow
+          + `<div class="md-inline-btnrow"><span class="md-inline-typeseg">${typeSeg}</span>`
+          + '<button type="button" class="md-inline-btn" data-inline-act="rows-add">＋添加一项</button>' + delChartBtn + '</div>';
+      }
+    }
+    return `<div class="md-inline-strip">${body}</div>`;
+  }
+
+  function handleInlineAct(blockEl, act, target) {
+    const ctx = parsedFromBlockEl(blockEl);
+    if (!ctx) return;
+    const { parsed, start, end } = ctx;
+    const sel = inlineSelFor(start) || { start, kind: 'chart', index: -1 };
+    const draft = applyInlineInputs(blockEl, draftFromParsed(parsed), sel);
+    const now = new Date();
+    const todayStr = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
+    const commit = (nextSel, focusField) => commitInlineDraft(start, end, draft, nextSel, focusField);
+
+    if (act === 'done') {
+      // 先把输入框的值落盘，再收起编辑条
+      const before = serializeInlineDraft(draftFromParsed(parsed));
+      if (serializeInlineDraft(draft) !== before) commit(null);
+      clearInlineSel();
+      if (isWysiwygMode()) renderWysiwygEditor(true);
+      return;
+    }
+    if (act === 'delete-chart') {
+      if (sel.deleteArmed !== 'chart') {
+        ui.inlineSel = { ...sel, deleteArmed: 'chart' };
+        if (isWysiwygMode()) renderWysiwygEditor(true);
+        return;
+      }
+      deleteInlineBlock(start, end, parsed.kind === 'flashcard' ? '闪卡' : '图表');
+      return;
+    }
+    if (act === 'rows-add') {
+      const r = inlineRowsAdd(draft.rows);
+      draft.rows = r.rows;
+      commit({ kind: 'item', index: r.selIndex }, 'name');
+    } else if (act === 'rows-del') {
+      if (draft.rows.length <= 1) {
+        if (sel.deleteArmed !== 'item') {
+          ui.inlineSel = { ...sel, deleteArmed: 'item' };
+          if (isWysiwygMode()) renderWysiwygEditor(true);
+          return;
+        }
+        deleteInlineBlock(start, end, '图表');
+        return;
+      }
+      const r = inlineRowsDelete(draft.rows, sel.index);
+      draft.rows = r.rows;
+      if (draft.type === 'pie' && !draft.rows.some(x => x[1] > 0)) draft.rows[0][1] = 10;
+      commit({ kind: 'item', index: r.selIndex });
+    } else if (act === 'value-inc' || act === 'value-dec') {
+      const cur = Number(draft.rows[sel.index][1]) || 0;
+      const step = Math.abs(cur) >= 100 ? 10 : 1;
+      const r = inlineRowsUpdate(draft.rows, sel.index, draft.rows[sel.index][0],
+        cur + (act === 'value-inc' ? step : -step), draft.type);
+      if (r.ok) {
+        draft.rows = r.rows;
+        commit({ kind: 'item', index: sel.index });
+      }
+    } else if (act === 'switch-type') {
+      const nextType = target.getAttribute('data-type');
+      if (nextType && nextType !== draft.type) {
+        draft.type = nextType;
+        draft.rows = inlineSwitchRowsType(draft.rows, nextType);
+        commit({ kind: sel.kind === 'item' ? 'item' : 'chart', index: sel.index });
+      }
+    } else if (act === 'tree-child' || act === 'tree-sibling') {
+      const r = act === 'tree-child'
+        ? inlineTreeAddChild(draft.treeRows, sel.index)
+        : inlineTreeAddSibling(draft.treeRows, sel.index);
+      draft.treeRows = r.nodes;
+      commit({ kind: 'node', index: r.selIndex }, 'tree-name');
+    } else if (act === 'tree-del') {
+      const r = inlineTreeDelete(draft.treeRows, sel.index);
+      if (!r.nodes.length) {
+        if (sel.deleteArmed !== 'node') {
+          ui.inlineSel = { ...sel, deleteArmed: 'node' };
+          if (isWysiwygMode()) renderWysiwygEditor(true);
+          return;
+        }
+        deleteInlineBlock(start, end, '树状图');
+        return;
+      }
+      draft.treeRows = r.nodes;
+      commit({ kind: 'node', index: r.selIndex });
+    } else if (act === 'tree-toggle') {
+      const roots = buildTreeNodes(parsed.nodes);
+      let nodePath = '';
+      const findPath = node => {
+        if (node.idx === sel.index) nodePath = node.path;
+        node.children.forEach(findPath);
+      };
+      roots.forEach(findPath);
+      const key = `L${start}:${nodePath}`;
+      ui.chartCollapsed[key] = !ui.chartCollapsed[key];
+      if (isWysiwygMode()) renderWysiwygEditor(true);
+    } else if (act === 'heat-prev' || act === 'heat-next') {
+      const shifted = inlineHeatShiftMonth(parsed.year, parsed.month, act === 'heat-prev' ? -1 : 1, parsed.days);
+      draft.heatYearMonth = `${shifted.year}-${String(shifted.month).padStart(2, '0')}`;
+      draft.heatDays = shifted.days;
+      commit({ kind: 'chart', index: -1 });
+    } else if (act === 'tl-add') {
+      const r = inlineTimelineAdd(draft.timelineRows, todayStr);
+      draft.timelineRows = r.events;
+      commit({ kind: 'event', index: r.selIndex }, 'tl-title');
+    } else if (act === 'tl-del') {
+      if (draft.timelineRows.length <= 1) {
+        deleteInlineBlock(start, end, '时间轴');
+        return;
+      }
+      const r = inlineTimelineDelete(draft.timelineRows, sel.index);
+      draft.timelineRows = r.events;
+      commit({ kind: 'event', index: r.selIndex });
+    } else if (act === 'tl-up' || act === 'tl-down') {
+      const r = inlineTimelineMove(draft.timelineRows, sel.index, act === 'tl-up' ? -1 : 1);
+      draft.timelineRows = r.events;
+      commit({ kind: 'event', index: r.selIndex });
+    } else if (act === 'quad-add') {
+      const r = inlineQuadrantAdd(draft.quadrantRows, Number(target.getAttribute('data-quad')) || 0);
+      draft.quadrantRows = r.items;
+      commit({ kind: 'quad', index: r.selIndex }, 'quad-name');
+    } else if (act === 'quad-move') {
+      const r = inlineQuadrantMove(draft.quadrantRows, sel.index, Number(target.getAttribute('data-quad')) || 0);
+      draft.quadrantRows = r.items;
+      commit({ kind: 'quad', index: r.selIndex });
+    } else if (act === 'quad-del') {
+      const r = inlineQuadrantDelete(draft.quadrantRows, sel.index);
+      draft.quadrantRows = r.items;
+      commit(r.items.length ? { kind: 'quad', index: r.selIndex } : { kind: 'chart', index: -1 });
+    }
+  }
+
+  function commitInlineInput(blockEl) {
+    const ctx = parsedFromBlockEl(blockEl);
+    if (!ctx) return;
+    const sel = inlineSelFor(ctx.start);
+    if (!sel) return;
+    const draft = applyInlineInputs(blockEl, draftFromParsed(ctx.parsed), sel);
+    if (serializeInlineDraft(draft) === serializeInlineDraft(draftFromParsed(ctx.parsed))) return;
+    commitInlineDraft(ctx.start, ctx.end, draft, { kind: sel.kind, index: sel.index });
+  }
+
+  function defaultChartDraft(type) {
+    const now = new Date();
+    const todayStr = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
+    if (type === 'tree') return { type, title: '', treeRows: [['主题', 0], ['分支一', 1], ['分支二', 1]] };
+    if (type === 'heatmap') return { type, title: '每日打卡', heatYearMonth: todayStr.slice(0, 7), heatDays: { [now.getDate()]: 2 } };
+    if (type === 'timeline') return { type, title: '', timelineRows: [[todayStr, '新事件', '']] };
+    if (type === 'quadrant') return { type, title: '', quadrantRows: [['待办事项', 0], ['长期目标', 1], ['临时事务', 2], ['可有可无', 3]] };
+    return { type, title: '', rows: [['分类一', 100], ['分类二', 60], ['分类三', 30]] };
+  }
+
+  function insertDefaultChart(type) {
+    const draft = defaultChartDraft(type);
+    const blockText = serializeChartBlock(draft);
+    if (!isWysiwygMode()) {
+      insertChartAtCursor(blockText);
+      $('editorBody').focus();
+      showToast('已插入图表，切回所见即所得可直接在图上修改');
+      return;
+    }
+    insertWysBlock(blockText);
+    const segs = segmentNoteBlocks($('editorBody').value);
+    const seg = segs[ui.wysSelectedIdx];
+    if (seg) {
+      const selKind = type === 'tree' ? 'node' : type === 'timeline' ? 'event' : type === 'quadrant' ? 'quad'
+        : type === 'heatmap' ? 'chart' : 'item';
+      const focusField = type === 'tree' ? 'tree-name' : type === 'timeline' ? 'tl-title'
+        : type === 'quadrant' ? 'quad-name' : type === 'heatmap' ? null : 'name';
+      selectInline(seg.startLine, selKind, selKind === 'chart' ? -1 : 0, focusField);
+      renderWysiwygEditor(true);
+    }
+  }
+
+  // 插入新图表：只选类型，默认图直接落进笔记并在图上编辑（不再填表）
+  function openInsertChartEditor() {
+    if (ui.editorPreviewMode) return;
+    commitWysEdit();
+    const types = [['bar', '柱状图'], ['pie', '饼图'], ['line', '折线图'], ['tree', '树状图'],
+      ['heatmap', '热力图'], ['timeline', '时间轴'], ['quadrant', '四象限']];
+    showModal(
+      `<div class="sheet">
+        <div class="sheet-handle"></div>
+        <div class="sheet-header">
+          <h3 class="sheet-title">插入图表</h3>
+          <button class="pill-action-btn" id="chartPickCancel">取消</button>
+        </div>
+        <p class="dialog-msg" style="margin:0">选一种，图会直接出现在笔记里，点图上的元素就能改。</p>
+        <div class="md-inline-pick-grid">
+          ${types.map(([t, label]) => `<button type="button" class="md-inline-pick-btn" data-insert-chart-type="${t}">${label}</button>`).join('')}
+        </div>
+      </div>`
+    );
+    $('chartPickCancel').onclick = closeModal;
+    document.querySelectorAll('[data-insert-chart-type]').forEach(btn => {
+      btn.onclick = () => {
+        closeModal();
+        insertDefaultChart(btn.getAttribute('data-insert-chart-type'));
+      };
+    });
   }
 
   // ===== v1.12.0 双链 + 知识图谱 + 闪卡 =====
   // 双链语法：[[笔记标题]] / [[笔记标题|显示文字]]（代码块与行内代码内不解析）
-  // 闪卡存储（填表生成）：```flashcard / 标题: xxx / 正面: ... / 背面: ...（逐对）
+  // 闪卡存储（卡面编辑自动生成）：```flashcard / 标题: xxx / 正面: ... / 背面: ...（逐对）
   function noteDisplayTitle(note) {
     if (!note) return '无标题';
     const t = String(note.title || '').trim();
@@ -3890,9 +4044,7 @@
 
   function renderFlashcardInnerHtml(parsed, opts) {
     const options = opts || {};
-    const titleHtml = parsed.title
-      ? `<div class="md-chart-title">${escapeHtml(parsed.title)}</div>`
-      : '<div class="md-chart-title">闪卡</div>';
+    const titleHtml = `<div class="md-chart-title md-inline-hit" data-inline-title="1">${escapeHtml(parsed.title || '闪卡')}</div>`;
     if (options.preview) {
       const first = parsed.cards[0] || ['', ''];
       return titleHtml
@@ -3915,6 +4067,22 @@
     const cardIdx = session.queue[session.pos];
     const card = parsed.cards[cardIdx] || ['', ''];
     const sideText = session.flipped ? card[1] : card[0];
+    if (options.editing) {
+      const sel = options.sel || {};
+      return titleHtml
+        + `<div class="md-flash-progress">正在编辑第 ${cardIdx + 1} / 共 ${parsed.cards.length} 张 · ${session.flipped ? '背面' : '正面'}</div>`
+        + `<div class="md-flash-card md-flash-editing${session.flipped ? ' flipped' : ''}">
+            <span class="md-flash-side">${session.flipped ? '背面' : '正面'}</span>
+            <textarea class="md-flash-edit-textarea" data-inline-field="${session.flipped ? 'flash-back' : 'flash-front'}" placeholder="${session.flipped ? '背面（答案）' : '正面（问题）'}" autocomplete="off">${escapeHtml(sideText)}</textarea>
+            <span class="md-flash-hint">改完点完成，或翻面编辑另一面</span>
+          </div>`
+        + `<div class="md-flash-controls">
+            <button type="button" class="md-flash-btn" data-flash-action="inline-flip-edit">翻面编辑</button>
+            <button type="button" class="md-flash-btn" data-flash-action="inline-add">＋添加卡片</button>
+            <button type="button" class="md-flash-btn danger-soft" data-flash-action="inline-del">${sel.deleteArmed === 'card' ? '确认删除整组？' : '删除此卡'}</button>
+            <button type="button" class="md-flash-btn primary" data-flash-action="inline-done">完成</button>
+          </div>`;
+    }
     return titleHtml
       + `<div class="md-flash-progress">第 ${Math.min(session.pos + 1, session.queue.length)} / 共 ${session.queue.length} 次 · 已掌握 ${session.mastered.length}/${session.total}</div>`
       + `<button type="button" class="md-flash-card${session.flipped ? ' flipped' : ''}" data-flash-action="flip" aria-label="翻转闪卡">
@@ -3936,9 +4104,15 @@
 
   function renderFlashcardBlockHtml(parsed, start, end) {
     const noteKey = ui.activeNote ? ui.activeNote.id : 'draft';
-    return `<div class="md-chart-block md-flash-block md-copy-block" data-flash-block="1" data-raw-start="${start}" data-raw-end="${end}">`
-      + '<button type="button" class="md-chart-edit-chip md-flash-edit-chip" data-flash-action="edit">✎ 编辑</button>'
-      + renderFlashcardInnerHtml(parsed, { blockKey: `${noteKey}:L${start}` })
+    const sel = inlineSelFor(start);
+    const editing = !!(sel && ui.inlineFlashEditing);
+    const titleStrip = sel && sel.kind === 'title'
+      ? `<div class="md-inline-strip"><div class="md-inline-row"><input class="md-inline-input" data-inline-field="title" value="${escapeHtml(parsed.title || '')}" placeholder="卡组标题（可不填）" autocomplete="off"><button type="button" class="md-inline-btn md-inline-done" data-inline-act="done" aria-label="完成编辑">✓</button></div></div>`
+      : '';
+    return `<div class="md-chart-block md-flash-block md-copy-block${sel ? ' md-inline-active' : ''}" data-flash-block="1" data-raw-start="${start}" data-raw-end="${end}">`
+      + (editing ? '' : '<button type="button" class="md-inline-add-corner md-flash-inline-edit" data-flash-action="inline-edit" aria-label="在卡面上编辑">✎</button>')
+      + renderFlashcardInnerHtml(parsed, { blockKey: `${noteKey}:L${start}`, editing, sel })
+      + titleStrip
       + '</div>';
   }
 
@@ -3949,8 +4123,72 @@
     const fence = (lines[start] || '').trim().match(/^```\s*([A-Za-z]+)?/);
     const parsed = parseFlashcardBlock(fence ? fence[1] : '', lines.slice(start + 1, end));
     if (!parsed) return;
-    if (action === 'edit') {
-      openFlashcardEditor({ mode: 'edit', parsed, start, end });
+    const noteKey0 = ui.activeNote ? ui.activeNote.id : 'draft';
+    const blockKey0 = `${noteKey0}:L${start}`;
+    if (action === 'inline-edit' || action === 'edit') {
+      let session0 = getFlashSession(blockKey0, parsed);
+      if (session0.finished) {
+        session0 = createFlashSession(parsed.cards);
+        ui.flashSessions[blockKey0] = session0;
+      }
+      selectInline(start, 'card', session0.queue[session0.pos],
+        session0.flipped ? 'flash-back' : 'flash-front');
+      ui.inlineFlashEditing = true;
+      if (isWysiwygMode()) renderWysiwygEditor(true);
+      return;
+    }
+    if (action.startsWith('inline-')) {
+      const sel = inlineSelFor(start) || { start, kind: 'card', index: 0 };
+      const draft = applyInlineInputs(blockEl, draftFromParsed(parsed), sel);
+      const session0 = getFlashSession(blockKey0, parsed);
+      const curIdx = sel.kind === 'card' ? sel.index : session0.queue[session0.pos];
+      if (action === 'inline-done') {
+        if (serializeInlineDraft(draft) !== serializeInlineDraft(draftFromParsed(parsed))) {
+          commitInlineDraft(start, end, draft, null);
+        }
+        clearInlineSel();
+        if (isWysiwygMode()) renderWysiwygEditor(true);
+      } else if (action === 'inline-flip-edit') {
+        // 先落盘当前面，再翻面编辑另一面
+        const wasFlipped = session0.flipped;
+        if (serializeInlineDraft(draft) !== serializeInlineDraft(draftFromParsed(parsed))) {
+          commitInlineDraft(start, end, draft, { kind: 'card', index: curIdx },
+            wasFlipped ? 'flash-front' : 'flash-back');
+          const fresh = parsedFromBlockEl(blockEl) || { parsed: { cards: draft.cards } };
+          const s2 = getFlashSession(blockKey0, fresh.parsed.cards ? fresh.parsed : parsed);
+          s2.flipped = !wasFlipped;
+          ui.inlineFlashEditing = true;
+          if (isWysiwygMode()) renderWysiwygEditor(true);
+        } else {
+          session0.flipped = !wasFlipped;
+          ui.inlineFocusField = session0.flipped ? 'flash-back' : 'flash-front';
+          if (isWysiwygMode()) renderWysiwygEditor(true);
+        }
+      } else if (action === 'inline-add') {
+        const r = inlineFlashAdd(draft.cards);
+        draft.cards = r.cards;
+        commitInlineDraft(start, end, draft, { kind: 'card', index: r.selIndex }, 'flash-front');
+        const s2 = createFlashSession(draft.cards, [r.selIndex]);
+        ui.flashSessions[blockKey0] = s2;
+        ui.inlineFlashEditing = true;
+        if (isWysiwygMode()) renderWysiwygEditor(true);
+      } else if (action === 'inline-del') {
+        if (draft.cards.length <= 1) {
+          if (sel.deleteArmed !== 'card') {
+            ui.inlineSel = { ...sel, deleteArmed: 'card' };
+            if (isWysiwygMode()) renderWysiwygEditor(true);
+            return;
+          }
+          deleteInlineBlock(start, end, '闪卡');
+          return;
+        }
+        const r = inlineFlashDelete(draft.cards, curIdx);
+        draft.cards = r.cards;
+        commitInlineDraft(start, end, draft, { kind: 'card', index: r.selIndex }, 'flash-front');
+        ui.flashSessions[blockKey0] = createFlashSession(draft.cards, [r.selIndex]);
+        ui.inlineFlashEditing = true;
+        if (isWysiwygMode()) renderWysiwygEditor(true);
+      }
       return;
     }
     const noteKey = ui.activeNote ? ui.activeNote.id : 'draft';
@@ -3979,147 +4217,24 @@
     if (isWysiwygMode()) renderWysiwygEditor(true);
   }
 
-  function openFlashcardEditor(opts) {
-    const options = opts || {};
-    const isEdit = options.mode === 'edit';
-    const draft = {
-      title: isEdit && options.parsed ? (options.parsed.title || '') : '',
-      cards: isEdit && options.parsed
-        ? options.parsed.cards.map(c => [c[0], c[1]])
-        : [['问题示例', '答案示例'], ['', '']]
-    };
-    let deleteArmed = false;
-
-    const renderForm = () => {
-      const rowsHtml = draft.cards.map((card, i) => `
-        <div class="chart-form-event">
-          <div class="chart-form-row">
-            <span class="chart-form-dot" style="background:${chartColor(i)}"></span>
-            <input class="chart-form-input" data-flash-front="${i}" value="${escapeHtml(card[0])}" placeholder="正面（问题）" autocomplete="off">
-            <button type="button" class="chart-form-mini" data-flash-up="${i}" aria-label="上移">↑</button>
-            <button type="button" class="chart-form-mini" data-flash-down="${i}" aria-label="下移">↓</button>
-            <button type="button" class="chart-form-mini" data-flash-del="${i}" aria-label="删除这张">×</button>
-          </div>
-          <input class="chart-form-input chart-form-note" data-flash-back="${i}" value="${escapeHtml(card[1])}" placeholder="背面（答案）" autocomplete="off">
-        </div>`).join('');
-      showModal(
-        `<div class="sheet chart-editor-sheet">
-          <div class="sheet-handle"></div>
-          <div class="sheet-header">
-            <h3 class="sheet-title">${isEdit ? '修改闪卡' : '插入闪卡'}</h3>
-            <button class="pill-action-btn" id="flashCancel">取消</button>
-          </div>
-          <input class="chart-form-input chart-form-title" id="flashTitleInput" value="${escapeHtml(draft.title)}" placeholder="卡组标题（可不填，如：心理学基础）" autocomplete="off">
-          <div class="chart-form-rows">${rowsHtml}</div>
-          <button type="button" class="chart-form-add" id="flashAddCard">＋ 添加一张卡</button>
-          <div class="chart-form-preview-label">实时预览</div>
-          <div class="chart-form-preview md-chart-block" id="flashPreview"></div>
-          <div class="sheet-btn-row chart-form-actions">
-            ${isEdit ? `<button class="pill-action-btn danger" id="flashDelete">${deleteArmed ? '确认删除？' : '删除闪卡'}</button>` : ''}
-            <span class="chart-form-spacer"></span>
-            <button class="pill-action-btn primary" id="flashSave">${isEdit ? '保存修改' : '插入笔记'}</button>
-          </div>
-        </div>`
-      );
-
-      const cleanCards = () => draft.cards
-        .map(c => [String(c[0]).trim(), String(c[1]).trim()])
-        .filter(c => c[0]);
-      const updatePreview = () => {
-        const cards = cleanCards();
-        $('flashPreview').innerHTML = cards.length
-          ? renderFlashcardInnerHtml({ kind: 'flashcard', title: draft.title.trim(), cards }, { preview: true })
-          : '<p class="chart-form-empty">填好正面和背面后，这里会显示预览。</p>';
-      };
-      $('flashCancel').onclick = closeModal;
-      $('flashTitleInput').oninput = e => {
-        draft.title = e.target.value;
-        updatePreview();
-      };
-      document.querySelectorAll('[data-flash-front]').forEach(inp => {
-        inp.oninput = e => {
-          draft.cards[Number(inp.getAttribute('data-flash-front'))][0] = e.target.value;
-          updatePreview();
-        };
-      });
-      document.querySelectorAll('[data-flash-back]').forEach(inp => {
-        inp.oninput = e => {
-          draft.cards[Number(inp.getAttribute('data-flash-back'))][1] = e.target.value;
-          updatePreview();
-        };
-      });
-      const bindMini = (attr, fn) => {
-        document.querySelectorAll(`[${attr}]`).forEach(btn => {
-          btn.onclick = () => {
-            fn(Number(btn.getAttribute(attr)));
-            renderForm();
-          };
-        });
-      };
-      bindMini('data-flash-del', i => {
-        if (draft.cards.length > 1) draft.cards.splice(i, 1);
-      });
-      bindMini('data-flash-up', i => {
-        if (i > 0) {
-          const tmp = draft.cards[i - 1];
-          draft.cards[i - 1] = draft.cards[i];
-          draft.cards[i] = tmp;
-        }
-      });
-      bindMini('data-flash-down', i => {
-        if (i < draft.cards.length - 1) {
-          const tmp = draft.cards[i + 1];
-          draft.cards[i + 1] = draft.cards[i];
-          draft.cards[i] = tmp;
-        }
-      });
-      $('flashAddCard').onclick = () => {
-        draft.cards.push(['', '']);
-        renderForm();
-      };
-      if (isEdit && $('flashDelete')) {
-        $('flashDelete').onclick = () => {
-          if (!deleteArmed) {
-            deleteArmed = true;
-            renderForm();
-            return;
-          }
-          closeModal();
-          if (replaceChartBlockLines(options.start, options.end, null)) showToast('已删除闪卡');
-        };
-      }
-      $('flashSave').onclick = () => {
-        const cards = cleanCards();
-        if (!cards.length) {
-          showToast('请至少填一张卡的正面');
-          return;
-        }
-        if (cards.some(c => !c[1])) {
-          showToast('有卡片背面还没填答案');
-          return;
-        }
-        const blockText = serializeFlashcardBlock({ title: draft.title.trim(), cards });
-        closeModal();
-        if (isEdit) {
-          if (replaceChartBlockLines(options.start, options.end, blockText)) showToast('闪卡已更新');
-        } else if (isWysiwygMode()) {
-          insertWysBlock(blockText);
-          showToast('已插入闪卡，点卡片即可翻卡练习');
-        } else {
-          insertChartAtCursor(blockText);
-          $('editorBody').focus();
-          showToast('已插入闪卡，点卡片即可翻卡练习');
-        }
-      };
-      updatePreview();
-    };
-
-    renderForm();
-  }
-
   function openInsertFlashcardEditor() {
     if (ui.editorPreviewMode) return;
-    openFlashcardEditor({ mode: 'insert' });
+    commitWysEdit();
+    const blockText = serializeFlashcardBlock({ title: '', cards: [['新问题', '新答案']] });
+    if (!isWysiwygMode()) {
+      insertChartAtCursor(blockText);
+      $('editorBody').focus();
+      showToast('已插入闪卡，切回所见即所得可在卡面上直接编辑');
+      return;
+    }
+    insertWysBlock(blockText);
+    const segs = segmentNoteBlocks($('editorBody').value);
+    const seg = segs[ui.wysSelectedIdx];
+    if (seg) {
+      selectInline(seg.startLine, 'card', 0, 'flash-front');
+      ui.inlineFlashEditing = true;
+      renderWysiwygEditor(true);
+    }
   }
 
   function renderMarkdownPreview(title, content, opts) {
@@ -4432,6 +4547,18 @@
     }
     el.innerHTML = html.join('');
     if (preserveScroll && wrap) wrap.scrollTop = prevScroll;
+    if (ui.inlineFocusField) {
+      const field = ui.inlineFocusField;
+      ui.inlineFocusField = null;
+      setTimeout(() => {
+        const inp = el.querySelector(`[data-inline-field="${field}"]`);
+        if (inp) {
+          inp.focus();
+          try { inp.select(); } catch (_) {}
+          inp.scrollIntoView({ behavior: 'smooth', block: 'center' });
+        }
+      }, 60);
+    }
     const ta = $('wysEditTextarea');
     if (ta) {
       autoGrowWysTextarea(ta);
@@ -8003,7 +8130,7 @@
       }
       openParagraphCopySheet(block);
     });
-    // 点按图表修改；点树节点角标折叠/展开（长按复制刚触发时不响应点按）
+    // 点图上元素直接编辑；点树节点角标折叠/展开（长按复制刚触发时不响应点按）
     previewEl.addEventListener('click', e => {
       if (Date.now() - (ui.previewLongPressAt || 0) < 700) return;
       const wikiLink = e.target.closest('[data-wiki-target]');
@@ -8022,11 +8149,18 @@
         if (flashBlock) handleFlashAction(flashBlock, flashBtn.getAttribute('data-flash-action'));
         return;
       }
+      const inlineAct = e.target.closest('[data-inline-act]');
+      const chartBlock0 = e.target.closest('[data-chart-block="1"], [data-flash-block="1"]');
+      if (inlineAct && chartBlock0) {
+        handleInlineAct(chartBlock0, inlineAct.getAttribute('data-inline-act'), inlineAct);
+        return;
+      }
+      if (e.target.closest('[data-inline-field]')) return;
       const toggle = e.target.closest('[data-tree-toggle]');
       const chartBlock = e.target.closest('[data-chart-block="1"]');
       const heatCell = e.target.closest('[data-heat-day]');
       if (heatCell && chartBlock) {
-        // 阅读视图点热力图日期格子：循环切换强度并原地保存（点「✎ 编辑」仍打开填表界面）
+        // 点热力图日期格子：循环切换强度并原地保存
         const start = Number(chartBlock.getAttribute('data-raw-start'));
         const end = Number(chartBlock.getAttribute('data-raw-end'));
         const lines = $('editorBody').value.split(/\r?\n/);
@@ -8055,7 +8189,20 @@
         if (wrap) wrap.scrollTop = prevScroll;
         return;
       }
-      if (chartBlock) openEditChartAtBlock(chartBlock);
+      if (chartBlock) {
+        const start = Number(chartBlock.getAttribute('data-raw-start'));
+        const itemEl = e.target.closest('[data-inline-item]');
+        const nodeEl = e.target.closest('[data-inline-node]');
+        const eventEl = e.target.closest('[data-inline-event]');
+        const quadEl = e.target.closest('[data-inline-quad-item]');
+        if (itemEl) selectInline(start, 'item', Number(itemEl.getAttribute('data-inline-item')));
+        else if (nodeEl) selectInline(start, 'node', Number(nodeEl.getAttribute('data-inline-node')));
+        else if (eventEl) selectInline(start, 'event', Number(eventEl.getAttribute('data-inline-event')));
+        else if (quadEl) selectInline(start, 'quad', Number(quadEl.getAttribute('data-inline-quad-item')));
+        else if (e.target.closest('[data-inline-title]')) selectInline(start, 'title', -1, 'title');
+        else selectInline(start, 'chart', -1);
+        renderEditorPreviewContent();
+      }
     });
 
     // 所见即所得编辑区：点文字块编辑、点图表修改、点双链跳转、分割线点按换样式
@@ -8083,33 +8230,49 @@
         const flashBtn = e.target.closest('[data-flash-action]');
         const treeToggle = e.target.closest('[data-tree-toggle]');
         const heatCell = e.target.closest('[data-heat-day]');
+        const inlineAct = e.target.closest('[data-inline-act]');
+        const inlineField = e.target.closest('[data-inline-field]');
+        const itemEl = e.target.closest('[data-inline-item]');
+        const nodeEl = e.target.closest('[data-inline-node]');
+        const eventEl = e.target.closest('[data-inline-event]');
+        const quadEl = e.target.closest('[data-inline-quad-item]');
+        const titleEl = e.target.closest('[data-inline-title]');
+        if (inlineField) return; // 图内输入框：不打断输入，失焦/回车落盘
         const isAdd = !!e.target.closest('[data-wys-add]');
         const isPlaceholder = !!e.target.closest('[data-wys-placeholder]');
         // 先提交正在编辑的块，再按块序号在新渲染中定位目标（行号可能已变化）
         if (ui.wysEditIdx !== -1) commitWysEdit();
         if (isAdd) {
+          clearInlineSel();
           const segs = segmentNoteBlocks($('editorBody').value);
           let after = segs.length - 1;
           while (after > 0 && segs[after].type === 'blank') after--;
           startWysNewParagraph(segs.some(s => s.type !== 'blank') ? after : -1);
           return;
         }
-        if (isPlaceholder) { startWysNewParagraph(-1); return; }
+        if (isPlaceholder) { clearInlineSel(); startWysNewParagraph(-1); return; }
         if (wikiLink) { openWikiTarget(wikiLink.getAttribute('data-wiki-target')); return; }
         if (backlink) { jumpToNote(backlink.getAttribute('data-backlink-id'), true); return; }
-        if (segIdx < 0) return;
+        if (segIdx < 0) { if (ui.inlineSel) { clearInlineSel(); renderWysiwygEditor(true); } return; }
         ui.wysSelectedIdx = segIdx;
         const segs = segmentNoteBlocks($('editorBody').value);
         const seg = segs[segIdx];
         if (!seg) return;
         const freshBlock = wysEl.querySelector(`[data-seg-idx="${segIdx}"]`);
-        if (flashBtn && seg.type === 'flashcard') {
-          const fb = freshBlock ? freshBlock.querySelector('[data-flash-block="1"]') : null;
-          if (fb) handleFlashAction(fb, flashBtn.getAttribute('data-flash-action'));
-          return;
-        }
-        if (seg.type === 'chart') {
-          if (heatCell) {
+        if (seg.type === 'chart' || seg.type === 'flashcard') {
+          const cb = freshBlock
+            ? freshBlock.querySelector('[data-chart-block="1"], [data-flash-block="1"]')
+            : null;
+          if (!cb) return;
+          if (inlineAct) {
+            handleInlineAct(cb, inlineAct.getAttribute('data-inline-act'), inlineAct);
+            return;
+          }
+          if (flashBtn && seg.type === 'flashcard') {
+            handleFlashAction(cb, flashBtn.getAttribute('data-flash-action'));
+            return;
+          }
+          if (seg.type === 'chart' && heatCell) {
             const lines = $('editorBody').value.split(/\r?\n/);
             const fence = (lines[seg.startLine] || '').trim().match(/^```\s*([A-Za-z]+)?/);
             const parsed = parseChartBlock(fence ? fence[1] : '', lines.slice(seg.startLine + 1, seg.endLine));
@@ -8118,6 +8281,8 @@
               const nextLevel = ((parsed.days[day] || 0) + 1) % 4;
               if (nextLevel === 0) delete parsed.days[day];
               else parsed.days[day] = nextLevel;
+              const selBefore = inlineSelFor(seg.startLine);
+              if (selBefore) ui.inlineSel = { ...selBefore };
               replaceChartBlockLines(seg.startLine, seg.endLine, serializeChartBlock({
                 type: 'heatmap', title: parsed.title,
                 heatYearMonth: `${parsed.year}-${String(parsed.month).padStart(2, '0')}`,
@@ -8126,21 +8291,26 @@
             }
             return;
           }
-          if (treeToggle) {
+          if (seg.type === 'chart' && treeToggle) {
             const key = `L${seg.startLine}:${treeToggle.getAttribute('data-tree-toggle')}`;
             ui.chartCollapsed[key] = !ui.chartCollapsed[key];
             renderWysiwygEditor(true);
             return;
           }
-          const cb = freshBlock ? freshBlock.querySelector('[data-chart-block="1"]') : null;
-          if (cb) openEditChartAtBlock(cb);
+          // 点图上元素直接选中编辑；点图空白处选中整图（标题/添加/删除）
+          if (itemEl) selectInline(seg.startLine, 'item', Number(itemEl.getAttribute('data-inline-item')));
+          else if (nodeEl) selectInline(seg.startLine, 'node', Number(nodeEl.getAttribute('data-inline-node')));
+          else if (eventEl) selectInline(seg.startLine, 'event', Number(eventEl.getAttribute('data-inline-event')), 'tl-title');
+          else if (quadEl) selectInline(seg.startLine, 'quad', Number(quadEl.getAttribute('data-inline-quad-item')));
+          else if (titleEl) selectInline(seg.startLine, 'title', -1, 'title');
+          else if (seg.type === 'flashcard') {
+            // 点闪卡空白处不打断练习；标题已在上面处理
+            return;
+          } else selectInline(seg.startLine, 'chart', -1);
+          renderWysiwygEditor(true);
           return;
         }
-        if (seg.type === 'flashcard') {
-          const fb = freshBlock ? freshBlock.querySelector('[data-flash-block="1"]') : null;
-          if (fb) handleFlashAction(fb, 'edit');
-          return;
-        }
+        if (ui.inlineSel) clearInlineSel();
         if (seg.type === 'divider') { openDividerStyleSheet(seg.startLine); return; }
         startWysEdit(segIdx);
       });
@@ -8148,6 +8318,7 @@
       let wysLpBlock = null;
       const clearWysLp = () => { clearTimeout(wysLpTimer); wysLpTimer = null; if (wysLpBlock) { wysLpBlock.classList.remove('pressing'); wysLpBlock = null; } };
       wysEl.addEventListener('pointerdown', e => {
+        if (e.target.closest('[data-inline-act], [data-flash-action]')) e.preventDefault();
         if (e.button !== undefined && e.button !== 0) return;
         if (e.target.closest('#wysEditTextarea, [data-wys-act], [data-wys-add], .md-task-cb, a, .md-wiki-link, [data-flash-action], [data-chart-block="1"], [data-flash-block="1"]')) return;
         const block = e.target.closest('.wys-block .md-copy-block, .wys-block .md-hr');
@@ -8167,6 +8338,12 @@
       wysEl.addEventListener('pointercancel', clearWysLp);
       wysEl.addEventListener('pointermove', e => { if (wysLpTimer && Math.hypot(e.movementX || 0, e.movementY || 0) > 12) clearWysLp(); });
       wysEl.addEventListener('change', e => {
+        const inlineInp = e.target.closest('[data-inline-field]');
+        if (inlineInp) {
+          const blk = e.target.closest('[data-chart-block="1"], [data-flash-block="1"]');
+          if (blk) commitInlineInput(blk);
+          return;
+        }
         const cb = e.target.closest('.md-task-cb');
         if (!cb || !ui.activeNote) return;
         const idx = Number(cb.getAttribute('data-line-idx'));
@@ -8183,12 +8360,33 @@
         if (e.target.id === 'wysEditTextarea') onWysTextareaInput(e.target);
       });
       wysEl.addEventListener('focusout', e => {
+        const inlineInp = e.target.closest && e.target.closest('[data-inline-field]');
+        if (inlineInp) {
+          const blk = e.target.closest('[data-chart-block="1"], [data-flash-block="1"]');
+          const rt = e.relatedTarget;
+          if (blk && !(rt && blk.contains(rt))) {
+            setTimeout(() => commitInlineInput(blk), 0);
+          }
+          return;
+        }
         if (e.target.id !== 'wysEditTextarea') return;
         const rt = e.relatedTarget;
         if (rt && (wysEl.contains(rt) || rt.closest('#editorToolBar'))) return;
         setTimeout(() => { if (ui.wysEditIdx !== -1 && document.activeElement !== $('wysEditTextarea')) commitWysEdit(); }, 0);
       });
       wysEl.addEventListener('keydown', e => {
+        const inlineInp = e.target.closest && e.target.closest('[data-inline-field]');
+        if (inlineInp) {
+          if (e.key === 'Enter' && inlineInp.tagName !== 'TEXTAREA') {
+            e.preventDefault();
+            inlineInp.blur();
+          } else if (e.key === 'Escape') {
+            e.preventDefault();
+            clearInlineSel();
+            renderWysiwygEditor(true);
+          }
+          return;
+        }
         const ta = e.target;
         if (!ta || ta.id !== 'wysEditTextarea') return;
         if (e.key === 'Escape') { e.preventDefault(); cancelWysEdit(); return; }
