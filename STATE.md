@@ -1,14 +1,14 @@
 ## 已跑通功能
-- 本地完成 **`v1.16.0`（`versionCode: 17`）**（未推送、未发版）：长按选字全面修复（用户真机反馈：长按树节点选字并弹系统复制/分享/全选菜单）。
-- 全局 CSS：`html,body,*` 禁用 `user-select` 与 `-webkit-touch-callout`，SVG 文字、图片/链接拖拽一并禁用；仅文本类 input/textarea/contenteditable 恢复 `user-select:text`。
-- JS 守卫：捕获阶段拦截输入框外的 `selectstart`/`contextmenu`（只 preventDefault 不 stopPropagation，长按拖动排序/卡片长按菜单/图上点选不受影响）。
-- 移除文字块长按复制纯文本（预览区与所见即所得区处理函数、复制弹窗函数、pressing 高亮样式全删）；渲染内容长按无动作，只有正在打字的输入框可长按复制。
-- 校验：`node --check`、`git diff --check`、CSS/守卫断言与 isEditableTarget 抽取测试（见本次报告）；仓库无单测/无头浏览器，未做 E2E。
+- 本地完成 **`v1.17.0`（`versionCode: 18`）**（未推送、未发版）：用户确认去框+修树+图表放大一起做。
+- 无框内联编辑：删块编辑卡片框/底色与删除此块·取消·完成按钮，点段落/空白/尾部原地打字（同渲染字号行高），失焦提交、删空自动移除、撤销兜底；圆点/数字列表模式不变，标题本就无框。
+- 树排版修复：`layoutTreeNodes` 按文字实测节点宽、子树宽布局，兄弟按实际宽度排，不重叠不溢出；长文字最多 2 行省略号；笔记内自然宽 >440 或可见节点 >26 自动大纲式逐行（完整文字、折叠/点选编辑保留）；分享图片 Canvas 同步（宽图放射、密图大纲）。
+- 图表全屏查看器：七种图表+表格+闪卡右上角 ⛶ 或双击空白进入；双手捏合缩放、单手平移、双击适配/2.5x、滚轮缩放；关闭/侧滑/系统返回退出，笔记滚动保留；树按自然大小全展开；只看不改、禁选字、边缘留给侧滑返回。
+- 校验：`node --check`、抽取测试 16 项（树不重叠/大纲阈值/分块往返/查看器变换钳制）、grep 无删除此块按钮、禁选断言、`cap sync`（见报告）；无真机 E2E。
 ## 刚改文件路径
-- `www/css/style.css`（全局禁选+输入框例外）、`www/js/app.js`（守卫、删长按复制）
-- `package.json`、`package-lock.json`、`android/app/build.gradle`、`version.json`、`www/index.html`、`README.md`、`SPEC.md`、`AGENTS.md`、`STATE.md`（6 处版本号同步 v1.16.0 / 17）
+- `www/js/app.js`（无框编辑、树布局/大纲、查看器、返回栈）、`www/css/style.css`、`www/index.html`（查看器 DOM+版本）
+- `package.json`、`package-lock.json`、`android/app/build.gradle`、`version.json`、`README.md`、`SPEC.md`、`AGENTS.md`、`STATE.md`（6 处版本号同步 v1.17.0 / 18）
 ## 遗留问题
-- 待真机确认：各处长按不再弹系统菜单、输入框内长按选字/粘贴/输入法正常、长按拖动排序与卡片长按菜单不受影响；此前待确认项继续保留。
-- 云盘档案回写（APP速查卡 + 变更记录）尚未做，待推送发版时一并同步（只写其他AI专用，不碰 Gemini 专用）。
+- 待真机确认：无框打字手感与键盘弹起位置、删空/失焦提交、树大纲式观感与折叠、查看器捏合/平移/双击与侧滑返回冲突、长按拖动排序不受放大按钮影响。
+- 云盘档案回写待推送发版时一并同步（只写其他AI专用，不碰 Gemini 专用）。
 ## 下一步建议
-- 审查本地改动后推送 main 触发 GitHub Actions 打包，手机「设置 → 检查版本更新」覆盖升级 v1.16.0，真机验收长按行为。
+- 审查本地改动后推送 main 触发 GitHub Actions，手机覆盖升级 v1.17.0，真机验收上述手势。

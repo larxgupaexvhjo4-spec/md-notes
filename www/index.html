@@ -399,7 +399,7 @@
           <button class="settings-row" id="btnCheckUpdate">
             <div class="settings-row-label">
               <strong>检查版本更新</strong>
-              <span id="versionLabel">当前版本 v1.16.0（预览版模拟环境）</span>
+              <span id="versionLabel">当前版本 v1.17.0（预览版模拟环境）</span>
             </div>
             <span class="tree-chevron" id="chevUpdate"></span>
           </button>
@@ -426,6 +426,18 @@
     <!-- 通用底部抽屉 / 弹窗层 -->
     <div class="modal-backdrop hidden" id="modalBackdrop"></div>
 
+    <!-- 图表全屏查看器（双手捏合缩放、单手平移、双击切换倍率，只看不改） -->
+    <div class="chart-viewer hidden" id="chartViewer" role="dialog" aria-label="图表全屏查看">
+      <div class="chart-viewer-bar">
+        <span class="chart-viewer-title" id="chartViewerTitle">图表</span>
+        <span class="chart-viewer-hint">双手缩放 · 拖动平移 · 双击放大</span>
+        <button type="button" class="chart-viewer-close" id="btnCloseChartViewer" aria-label="关闭全屏查看">✕</button>
+      </div>
+      <div class="chart-viewer-stage" id="chartViewerStage">
+        <div class="chart-viewer-content" id="chartViewerContent"></div>
+      </div>
+    </div>
+
     <!-- 左右边缘侧滑返回指示条 -->
     <div class="edge-back-indicator left" id="edgeBackLeft" aria-hidden="true"></div>
     <div class="edge-back-indicator right" id="edgeBackRight" aria-hidden="true"></div>
@@ -435,8 +447,8 @@
   </div>
 
   <script>
-    const APP_VERSION = '1.16.0';
-    const APP_VERSION_CODE = 17;
+    const APP_VERSION = '1.17.0';
+    const APP_VERSION_CODE = 18;
   </script>
   <script src="js/data.js"></script>
   <script src="js/fs-bridge.js"></script>

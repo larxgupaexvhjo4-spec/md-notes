@@ -52,6 +52,8 @@
     findIndex: -1,
     listMode: null, // null | 'bullet' | 'number'
     chartCollapsed: {}, // 树状图折叠状态（按块起始行+节点路径）
+    chartViewer: null, // 图表全屏查看器变换状态
+    wysLastChartTap: null, // 图表双击进全屏的点按记录
     noteNavStack: [], // 双链跳转返回栈
     flashSessions: {}, // 闪卡练习会话（仅内存）
     inlineSel: null, // 图上直接编辑选中态 {start, kind, index, deleteArmed}
@@ -2669,89 +2671,137 @@
     return roots;
   }
 
-  function renderTreeSvg(nodeRows, opts) {
+  // v1.17.0 树布局：节点宽度按文字实测、子树宽度取「节点宽 vs 子树总宽」较大者，
+  // 兄弟间距按实际宽度排，任何情况下不重叠、不溢出；长文字胶囊内最多 2 行+省略号。
+  function layoutTreeNodes(nodeRows, opts) {
     const options = opts || {};
     const collapsed = options.collapsed || {};
     const blockKey = options.blockKey || 'form';
     const roots = buildTreeNodes(nodeRows);
-    if (!roots.length) return '';
+    const fontSize = 13;
     const isCollapsed = node => !!collapsed[`${blockKey}:${node.path}`];
     const visibleChildren = node => (isCollapsed(node) ? [] : node.children);
-
-    let leafCount = 0;
-    const assignLeaf = node => {
-      const kids = visibleChildren(node);
-      if (!kids.length) {
-        node.leafX = leafCount;
-        leafCount++;
-      } else {
-        kids.forEach(assignLeaf);
-        node.leafX = (kids[0].leafX + kids[kids.length - 1].leafX) / 2;
-      }
-    };
-    roots.forEach(assignLeaf);
-    leafCount = Math.max(1, leafCount);
-
-    const W = CHART_VIEW_W;
-    const slotW = W / leafCount;
-    const fontSize = slotW >= 68 ? 13 : slotW >= 50 ? 12 : slotW >= 38 ? 11 : 10;
-    const maxNodeW = leafCount <= 2 ? 216 : Math.max(32, Math.min(124, slotW - 5));
-
+    let visibleCount = 0;
     const measure = node => {
+      visibleCount++;
       const units = [...node.text].reduce((s, ch) => s + (/[\u1100-\u9fff\uf900-\ufaff\uff00-\uffef]/.test(ch) ? 1 : 0.55), 0);
-      node.w = Math.max(38, Math.min(maxNodeW, units * fontSize + 24));
-      node.lines = wrapSvgLabel(node.text, Math.max(2, (node.w - 14) / fontSize), 3);
-      node.h = Math.max(34, node.lines.length * (fontSize + 3) + 15);
-      node.cx = (node.leafX + 0.5) * slotW;
-      visibleChildren(node).forEach(measure);
+      node.w = Math.max(44, Math.min(156, units * fontSize + 26));
+      node.lines = wrapSvgLabel(node.text, Math.max(2, (node.w - 16) / fontSize), 2);
+      node.h = Math.max(36, node.lines.length * (fontSize + 3) + 16);
+      const kids = visibleChildren(node);
+      kids.forEach(measure);
+      const kidsW = kids.length
+        ? kids.reduce((s, c) => s + c.subtreeW, 0) + (kids.length - 1) * 14
+        : 0;
+      node.subtreeW = Math.max(node.w, kidsW);
+      node.collapsed = isCollapsed(node);
     };
     roots.forEach(measure);
-
     const levelH = {};
     const collectLevel = node => {
       levelH[node.level] = Math.max(levelH[node.level] || 0, node.h);
       visibleChildren(node).forEach(collectLevel);
     };
     roots.forEach(collectLevel);
-    const levels = Object.keys(levelH).map(Number).sort((a, b) => a - b);
     const levelTop = {};
     let cursorY = 10;
-    levels.forEach(lv => {
+    Object.keys(levelH).map(Number).sort((a, b) => a - b).forEach(lv => {
       levelTop[lv] = cursorY;
-      cursorY += levelH[lv] + 38;
+      cursorY += levelH[lv] + 40;
     });
-    const H = cursorY - 38 + 12;
+    const height = roots.length ? cursorY - 40 + 12 : 0;
+    const rects = [];
+    const assign = (node, left) => {
+      const kids = visibleChildren(node);
+      if (kids.length) {
+        const kidsW = kids.reduce((s, c) => s + c.subtreeW, 0) + (kids.length - 1) * 14;
+        let childLeft = left + (node.subtreeW - kidsW) / 2;
+        kids.forEach(child => {
+          assign(child, childLeft);
+          childLeft += child.subtreeW + 14;
+        });
+        node.cx = (kids[0].cx + kids[kids.length - 1].cx) / 2;
+        // 父节点不能越出自己的子树范围（与兄弟子树不重叠的保证）
+        node.cx = Math.max(left + node.w / 2, Math.min(left + node.subtreeW - node.w / 2, node.cx));
+      } else {
+        node.cx = left + node.subtreeW / 2;
+      }
+      node.x = node.cx - node.w / 2;
+      node.y = levelTop[node.level] + (levelH[node.level] - node.h) / 2;
+      node.cy = node.y + node.h / 2;
+      rects.push({ idx: node.idx, x: node.x, y: node.y, w: node.w, h: node.h, level: node.level });
+    };
+    let rootLeft = 0;
+    roots.forEach(root => {
+      assign(root, rootLeft);
+      rootLeft += root.subtreeW + 18;
+    });
+    const width = roots.length ? rootLeft - 18 : 0;
+    return { roots, width, height, fontSize, visibleCount, rects, isCollapsed, visibleChildren };
+  }
 
+  // 节点多/自然宽度过大时的大纲式树：一行一节点、缩进分层、分支色胶囊，
+  // 完整文字换行显示，几十个节点也不重叠、不用左右滑；点节点编辑、点圆钮折叠。
+  function renderTreeOutlineHtml(layout, opts) {
+    const options = opts || {};
+    const rows = [];
+    const walk = node => {
+      const indent = Math.min(node.level, 8) * 18;
+      const isRoot = node.level === 0 && layout.roots.length === 1;
+      const sel = options.selKind === 'node' && options.selIndex === node.idx;
+      const toggle = node.children.length && options.interactive
+        ? `<button type="button" class="md-tree-outline-toggle" data-tree-toggle="${escapeHtml(node.path)}" style="background:${node.color}" aria-label="${node.collapsed ? '展开' : '折叠'}">${node.collapsed ? `+${node.descCount}` : '−'}</button>`
+        : '';
+      rows.push(`<div class="md-tree-outline-row" style="padding-left:${indent}px">`
+        + `<span class="md-tree-outline-node md-inline-hit${isRoot ? ' is-root' : ''}${sel ? ' is-selected' : ''}" data-inline-node="${node.idx}" style="--node-color:${node.color}">${escapeHtml(node.text)}</span>`
+        + toggle + '</div>');
+      layout.visibleChildren(node).forEach(walk);
+    };
+    layout.roots.forEach(walk);
+    return `<div class="md-tree-outline">${rows.join('')}</div>`;
+  }
+
+  function renderTreeSvg(nodeRows, opts) {
+    const options = opts || {};
+    const blockKey = options.blockKey || 'form';
+    const layout = layoutTreeNodes(nodeRows, options);
+    if (!layout.roots.length) return '';
+    // 笔记内：自然宽度超过可读阈值（缩放后字号 < 约 10px）或节点过多 → 大纲式；
+    // 全屏查看器传 natural:true，始终按自然大小画放射树，靠捏合缩放观看。
+    if (!options.natural && (layout.width > 440 || layout.visibleCount > 26)) {
+      return renderTreeOutlineHtml(layout, options);
+    }
+    const W = Math.max(CHART_VIEW_W, Math.ceil(layout.width) + 8);
+    const H = layout.height;
+    const offsetX = (W - layout.width) / 2;
     const gradId = `mdTreeRoot-${String(blockKey).replace(/[^a-zA-Z0-9_-]/g, '')}`;
     const paths = [];
     const shapes = [];
     const draw = node => {
-      const cy = levelTop[node.level] + levelH[node.level] / 2;
-      node.cy = cy;
-      visibleChildren(node).forEach(child => {
-        const childCy = levelTop[child.level] + levelH[child.level] / 2;
-        const y0 = cy + node.h / 2;
-        const y1 = childCy - child.h / 2;
-        paths.push(`<path d="M${node.cx.toFixed(1)} ${y0.toFixed(1)} C${node.cx.toFixed(1)} ${(y0 + 22).toFixed(1)}, ${child.cx.toFixed(1)} ${(y1 - 22).toFixed(1)}, ${child.cx.toFixed(1)} ${y1.toFixed(1)}" fill="none" stroke="${child.color}" stroke-width="2.2" stroke-linecap="round" opacity="0.8"/>`);
+      const cx = node.cx + offsetX;
+      layout.visibleChildren(node).forEach(child => {
+        const childCx = child.cx + offsetX;
+        const y0 = node.cy + node.h / 2;
+        const y1 = child.cy - child.h / 2;
+        paths.push(`<path d="M${cx.toFixed(1)} ${y0.toFixed(1)} C${cx.toFixed(1)} ${(y0 + 22).toFixed(1)}, ${childCx.toFixed(1)} ${(y1 - 22).toFixed(1)}, ${childCx.toFixed(1)} ${y1.toFixed(1)}" fill="none" stroke="${child.color}" stroke-width="2.2" stroke-linecap="round" opacity="0.8"/>`);
         draw(child);
       });
-      const x = Math.max(2, Math.min(W - node.w - 2, node.cx - node.w / 2));
-      const y = cy - node.h / 2;
-      const isRoot = node.level === 0 && roots.length === 1;
+      const x = node.x + offsetX;
+      const y = node.y;
+      const isRoot = node.level === 0 && layout.roots.length === 1;
       const fill = isRoot ? `url(#${gradId})` : node.color;
       const fillOpacity = isRoot ? 1 : 0.16;
       const nodeSel = options.selKind === 'node' && options.selIndex === node.idx;
       shapes.push(`<g class="md-inline-hit" data-inline-node="${node.idx}"><rect x="${x.toFixed(1)}" y="${y.toFixed(1)}" width="${node.w.toFixed(1)}" height="${node.h}" rx="${Math.min(19, node.h / 2)}" fill="${fill}" fill-opacity="${fillOpacity}" stroke="${nodeSel ? '#F5A623' : node.color}" stroke-width="${nodeSel ? 3 : 1.6}"/>`
-        + svgTextLines(x + node.w / 2, cy, node.lines, fontSize, isRoot ? '#241600' : 'currentColor', isRoot ? 800 : 650, isRoot ? '' : 'class="md-chart-label"') + '</g>');
+        + svgTextLines(x + node.w / 2, node.cy, node.lines, layout.fontSize, isRoot ? '#241600' : 'currentColor', isRoot ? 800 : 650, isRoot ? '' : 'class="md-chart-label"') + '</g>');
       if (node.children.length && options.interactive) {
         const bx = Math.min(W - 10, x + node.w - 1);
         const by = y + 1;
-        const label = isCollapsed(node) ? `+${node.descCount}` : '−';
+        const label = node.collapsed ? `+${node.descCount}` : '−';
         shapes.push(`<g class="md-tree-toggle" data-tree-toggle="${escapeHtml(node.path)}"><circle cx="${bx.toFixed(1)}" cy="${by.toFixed(1)}" r="10" fill="${node.color}"/><text x="${bx.toFixed(1)}" y="${(by + 3.5).toFixed(1)}" text-anchor="middle" font-size="9.5" font-weight="800" fill="#1A1200">${label}</text></g>`);
       }
     };
-    roots.forEach(draw);
-
+    layout.roots.forEach(draw);
     return `<svg class="md-chart-svg md-tree-svg" viewBox="0 0 ${W} ${H}" role="img" aria-label="树状图">`
       + `<defs><linearGradient id="${gradId}" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#FFC65C"/><stop offset="1" stop-color="#F08A00"/></linearGradient></defs>`
       + paths.join('') + shapes.join('') + '</svg>';
@@ -2933,6 +2983,11 @@
     return titleHtml + body;
   }
 
+  // v1.17.0 图表全屏查看入口（右上角放大图标）
+  function chartExpandBtnHtml(extraClass) {
+    return `<button type="button" class="md-chart-expand-btn${extraClass ? ` ${extraClass}` : ''}" data-chart-expand="1" aria-label="全屏查看图表">⛶</button>`;
+  }
+
   function renderChartBlockHtml(parsed, start, end) {
     const collapsed = ui.chartCollapsed || {};
     const sel = inlineSelFor(start);
@@ -2940,6 +2995,7 @@
       ? '<button type="button" class="md-inline-add-corner" data-inline-act="rows-add" aria-label="添加一项">＋</button>'
       : '';
     return `<div class="md-chart-block md-copy-block${sel ? ' md-inline-active' : ''}" data-chart-block="1" data-raw-start="${start}" data-raw-end="${end}" aria-label="图表，点元素直接修改">`
+      + chartExpandBtnHtml(addBtn ? 'with-corner' : '')
       + addBtn
       + renderChartInnerHtml(parsed, {
         interactive: true, collapsed, blockKey: `L${start}`,
@@ -4124,6 +4180,7 @@
       ? `<div class="md-inline-strip"><div class="md-inline-row"><input class="md-inline-input" data-inline-field="title" value="${escapeHtml(parsed.title || '')}" placeholder="卡组标题（可不填）" autocomplete="off"><button type="button" class="md-inline-btn md-inline-done" data-inline-act="done" aria-label="完成编辑">✓</button></div></div>`
       : '';
     return `<div class="md-chart-block md-flash-block md-copy-block${sel ? ' md-inline-active' : ''}" data-flash-block="1" data-raw-start="${start}" data-raw-end="${end}">`
+      + chartExpandBtnHtml(editing ? '' : 'with-corner')
       + (editing ? '' : '<button type="button" class="md-inline-add-corner md-flash-inline-edit" data-flash-action="inline-edit" aria-label="在卡面上编辑">✎</button>')
       + renderFlashcardInnerHtml(parsed, { blockKey: `${noteKey}:L${start}`, editing, sel })
       + titleStrip
@@ -4324,7 +4381,7 @@
         const tbody = rows.length
           ? `<tbody>${rows.map(r => `<tr>${headers.map((_, ci) => `<td>${renderInlineMarkdown(r[ci] || '')}</td>`).join('')}</tr>`).join('')}</tbody>`
           : '';
-        html.push(`<div class="md-table-wrap md-copy-block" data-raw-start="${start + lineOff}" data-raw-end="${end + lineOff}"><table class="md-table">${thead}${tbody}</table></div>`);
+        html.push(`<div class="md-table-wrap md-copy-block" data-table-block="1" data-raw-start="${start + lineOff}" data-raw-end="${end + lineOff}">${chartExpandBtnHtml('in-table')}<table class="md-table">${thead}${tbody}</table></div>`);
         continue;
       }
 
@@ -4421,6 +4478,237 @@
   function toggleEditorPreview() {
     // 兼容旧调用：阅读/编辑已统一，始终显示当前编辑模式（所见即所得或纯文本）
     applyEditorModeUi();
+  }
+
+
+  // ===== v1.17.0 图表全屏查看器：双手捏合缩放、单手平移、双击 1x/2.5x，只看不改 =====
+  // 变换钳制（纯函数，可抽取测试）：scale 限 [fit*0.6, 5]，平移保证内容至少一部分留在屏内。
+  function clampViewerTransform(t, stageW, stageH, contentW, contentH) {
+    const fit = t.fitScale > 0 ? t.fitScale : 1;
+    const scale = Math.max(fit * 0.6, Math.min(5, t.scale));
+    const w = contentW * scale;
+    const h = contentH * scale;
+    const margin = 72;
+    const clampAxis = (v, stage, size) => {
+      if (size <= stage) {
+        const center = (stage - size) / 2;
+        return Math.max(center - margin, Math.min(center + margin, v));
+      }
+      return Math.max(stage - size - margin, Math.min(margin, v));
+    };
+    return {
+      scale,
+      fitScale: fit,
+      tx: clampAxis(t.tx, stageW, w),
+      ty: clampAxis(t.ty, stageH, h)
+    };
+  }
+
+  function viewerFitTransform(stageW, stageH, contentW, contentH) {
+    const fitScale = Math.min(stageW / Math.max(1, contentW), stageH / Math.max(1, contentH), 1.6);
+    return clampViewerTransform({
+      scale: fitScale,
+      fitScale,
+      tx: (stageW - contentW * fitScale) / 2,
+      ty: (stageH - contentH * fitScale) / 2
+    }, stageW, stageH, contentW, contentH);
+  }
+
+  function isChartViewerOpen() {
+    const el = $('chartViewer');
+    return !!el && !el.classList.contains('hidden');
+  }
+
+  function applyViewerTransform() {
+    const v = ui.chartViewer;
+    if (!v) return;
+    const stage = $('chartViewerStage');
+    const content = $('chartViewerContent');
+    if (!stage || !content) return;
+    const clamped = clampViewerTransform(v, stage.clientWidth, stage.clientHeight, v.contentW, v.contentH);
+    v.scale = clamped.scale;
+    v.tx = clamped.tx;
+    v.ty = clamped.ty;
+    content.style.transform = `translate(${v.tx.toFixed(1)}px, ${v.ty.toFixed(1)}px) scale(${v.scale.toFixed(4)})`;
+  }
+
+  // start/end 为正文行号；按块类型渲染只读内容（树按自然大小全展开）
+  function openChartViewer(start, end) {
+    commitWysEdit();
+    const lines = $('editorBody').value.split(/\r?\n/);
+    if (start < 0 || start >= lines.length) return;
+    const fence = (lines[start] || '').trim().match(/^```\s*([A-Za-z]+)?/);
+    const inner = lines.slice(start + 1, end);
+    const parsedChart = fence ? parseChartBlock(fence[1], inner) : null;
+    const parsedFlash = !parsedChart && fence ? parseFlashcardBlock(fence[1], inner) : null;
+    let html = '';
+    let title = '图表';
+    let contentW = 640;
+    if (parsedChart) {
+      title = parsedChart.title || ({ tree: '树状图', bar: '柱状图', pie: '饼图', line: '折线图', heatmap: '打卡热力图', timeline: '时间轴', quadrant: '四象限图' }[parsedChart.type] || '图表');
+      if (parsedChart.kind === 'tree') {
+        const layout = layoutTreeNodes(parsedChart.nodes, {});
+        contentW = Math.max(360, Math.ceil(layout.width) + 36);
+      }
+      html = `<div class="md-chart-block chart-viewer-block">${renderChartInnerHtml(parsedChart, { interactive: false, collapsed: {}, blockKey: `viewer${start}`, natural: true })}</div>`;
+    } else if (parsedFlash) {
+      title = parsedFlash.title || '闪卡';
+      contentW = 520;
+      const list = parsedFlash.cards.map((c, i) => `<div class="chart-viewer-flash-row"><span class="chart-viewer-flash-idx">${i + 1}</span><div><div class="chart-viewer-flash-q">${escapeHtml(c[0])}</div><div class="chart-viewer-flash-a">${escapeHtml(c[1])}</div></div></div>`).join('');
+      html = `<div class="md-chart-block chart-viewer-block">${renderFlashcardInnerHtml(parsedFlash, { preview: true, blockKey: `viewer${start}` })}<div class="chart-viewer-flash-list">${list}</div></div>`;
+    } else {
+      // 表格：用渲染管线生成只读表格
+      title = '表格';
+      contentW = 640;
+      html = `<div class="chart-viewer-table">${renderMarkdownPreview('', lines.slice(start, end + 1).join('\n'), { bare: true })}</div>`;
+    }
+    const wrap = document.querySelector('.editor-body-wrap');
+    ui.chartViewer = {
+      scale: 1, tx: 0, ty: 0, fitScale: 1,
+      contentW, contentH: 100,
+      savedScroll: wrap ? wrap.scrollTop : 0
+    };
+    $('chartViewerTitle').textContent = title;
+    const content = $('chartViewerContent');
+    content.style.width = `${contentW}px`;
+    content.innerHTML = html;
+    $('chartViewer').classList.remove('hidden');
+    requestAnimationFrame(() => {
+      const stage = $('chartViewerStage');
+      ui.chartViewer.contentH = Math.max(60, content.scrollHeight);
+      const fit = viewerFitTransform(stage.clientWidth, stage.clientHeight, contentW, ui.chartViewer.contentH);
+      Object.assign(ui.chartViewer, fit);
+      applyViewerTransform();
+    });
+  }
+
+  function closeChartViewer() {
+    if (!isChartViewerOpen()) return false;
+    $('chartViewer').classList.add('hidden');
+    $('chartViewerContent').innerHTML = '';
+    const saved = ui.chartViewer ? ui.chartViewer.savedScroll : null;
+    ui.chartViewer = null;
+    if (saved != null) {
+      const wrap = document.querySelector('.editor-body-wrap');
+      if (wrap) wrap.scrollTop = saved;
+    }
+    return true;
+  }
+
+  function bindChartViewer() {
+    const stage = $('chartViewerStage');
+    if (!stage) return;
+    $('btnCloseChartViewer').addEventListener('click', closeChartViewer);
+    const pointers = new Map();
+    let pinch = null;
+    let pan = null;
+    let lastTapAt = 0;
+    let lastTapPos = null;
+    stage.addEventListener('pointerdown', e => {
+      if (!ui.chartViewer) return;
+      // 左右边缘留给侧滑返回，不抢手势
+      const rect = stage.getBoundingClientRect();
+      if (e.clientX - rect.left < 36 || e.clientX - rect.left > rect.width - 36) return;
+      pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+      try { stage.setPointerCapture(e.pointerId); } catch (_) {}
+      if (pointers.size === 2) {
+        const pts = [...pointers.values()];
+        pinch = {
+          dist: Math.hypot(pts[0].x - pts[1].x, pts[0].y - pts[1].y) || 1,
+          midX: (pts[0].x + pts[1].x) / 2,
+          midY: (pts[0].y + pts[1].y) / 2,
+          scale: ui.chartViewer.scale,
+          tx: ui.chartViewer.tx,
+          ty: ui.chartViewer.ty
+        };
+        pan = null;
+      } else if (pointers.size === 1) {
+        pan = { x: e.clientX, y: e.clientY, tx: ui.chartViewer.tx, ty: ui.chartViewer.ty, moved: false };
+      }
+    });
+    stage.addEventListener('pointermove', e => {
+      if (!ui.chartViewer || !pointers.has(e.pointerId)) return;
+      pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+      const rect = stage.getBoundingClientRect();
+      if (pinch && pointers.size === 2) {
+        e.preventDefault();
+        const pts = [...pointers.values()];
+        const dist = Math.hypot(pts[0].x - pts[1].x, pts[0].y - pts[1].y) || 1;
+        const midX = (pts[0].x + pts[1].x) / 2;
+        const midY = (pts[0].y + pts[1].y) / 2;
+        const nextScale = pinch.scale * (dist / pinch.dist);
+        const ratio = nextScale / pinch.scale;
+        // 以捏合中心为锚点缩放，并跟随中心移动平移
+        ui.chartViewer.scale = nextScale;
+        ui.chartViewer.tx = (midX - rect.left) - ((pinch.midX - rect.left) - pinch.tx) * ratio;
+        ui.chartViewer.ty = (midY - rect.top) - ((pinch.midY - rect.top) - pinch.ty) * ratio;
+        applyViewerTransform();
+      } else if (pan && pointers.size === 1) {
+        const dx = e.clientX - pan.x;
+        const dy = e.clientY - pan.y;
+        if (Math.hypot(dx, dy) > 6) pan.moved = true;
+        if (pan.moved) {
+          e.preventDefault();
+          ui.chartViewer.tx = pan.tx + dx;
+          ui.chartViewer.ty = pan.ty + dy;
+          applyViewerTransform();
+        }
+      }
+    }, { passive: false });
+    const endPointer = e => {
+      const wasPan = pan;
+      pointers.delete(e.pointerId);
+      if (pointers.size < 2) pinch = null;
+      if (pointers.size === 0) {
+        pan = null;
+        // 双击切换 1x（适配）/ 2.5x
+        if (ui.chartViewer && wasPan && !wasPan.moved) {
+          const now = Date.now();
+          const rect = stage.getBoundingClientRect();
+          const x = e.clientX - rect.left;
+          const y = e.clientY - rect.top;
+          if (now - lastTapAt < 340 && lastTapPos && Math.hypot(x - lastTapPos.x, y - lastTapPos.y) < 44) {
+            lastTapAt = 0;
+            lastTapPos = null;
+            const v = ui.chartViewer;
+            const zoomed = v.scale > v.fitScale * 1.25;
+            if (zoomed) {
+              const fit = viewerFitTransform(stage.clientWidth, stage.clientHeight, v.contentW, v.contentH);
+              Object.assign(v, fit);
+            } else {
+              const target = v.fitScale * 2.5;
+              const ratio = target / v.scale;
+              v.tx = x - (x - v.tx) * ratio;
+              v.ty = y - (y - v.ty) * ratio;
+              v.scale = target;
+            }
+            applyViewerTransform();
+          } else {
+            lastTapAt = now;
+            lastTapPos = { x, y };
+          }
+        }
+      } else if (pointers.size === 1) {
+        const only = [...pointers.values()][0];
+        pan = { x: only.x, y: only.y, tx: ui.chartViewer ? ui.chartViewer.tx : 0, ty: ui.chartViewer ? ui.chartViewer.ty : 0, moved: true };
+      }
+    };
+    stage.addEventListener('pointerup', endPointer);
+    stage.addEventListener('pointercancel', endPointer);
+    stage.addEventListener('wheel', e => {
+      if (!ui.chartViewer) return;
+      e.preventDefault();
+      const rect = stage.getBoundingClientRect();
+      const x = e.clientX - rect.left;
+      const y = e.clientY - rect.top;
+      const v = ui.chartViewer;
+      const target = v.scale * (e.deltaY < 0 ? 1.12 : 1 / 1.12);
+      const ratio = target / v.scale;
+      v.tx = x - (x - v.tx) * ratio;
+      v.ty = y - (y - v.ty) * ratio;
+      v.scale = target;
+      applyViewerTransform();
+    }, { passive: false });
   }
 
   // ===== v1.13.0 所见即所得编辑：统一阅读/编辑界面，点按文字块编辑，图表在渲染状态直接修改 =====
@@ -4568,15 +4856,11 @@
     return ui.editorMode !== 'raw';
   }
 
-  function wysEditingHtml(segIdx, draft) {
-    return `<div class="wys-block wys-editing" data-seg-idx="${segIdx}">
-      <textarea class="wys-edit-textarea" id="wysEditTextarea" placeholder="输入内容，支持 Markdown（# 标题、**加粗**、- 列表）…" autocomplete="off">${escapeHtml(draft)}</textarea>
-      <div class="wys-edit-actions">
-        <button type="button" class="pill-action-btn danger wys-act-btn" data-wys-act="delete">删除此块</button>
-        <span class="chart-form-spacer"></span>
-        <button type="button" class="pill-action-btn wys-act-btn" data-wys-act="cancel">取消</button>
-        <button type="button" class="pill-action-btn primary wys-act-btn" data-wys-act="done">完成</button>
-      </div>
+  // v1.17.0 无框内联编辑：点哪里就在哪里打字，与渲染文字同位置同字号，
+  // 没有卡片框/底色/按钮；失焦自动提交，删空自动移除（撤销兜底）。
+  function wysEditingHtml(segIdx, draft, segType) {
+    return `<div class="wys-block wys-editing wys-edit-${segType || 'paragraph'}" data-seg-idx="${segIdx}">
+      <textarea class="wys-edit-textarea" id="wysEditTextarea" placeholder="输入内容…" autocomplete="off">${escapeHtml(draft)}</textarea>
     </div>`;
   }
 
@@ -4588,14 +4872,14 @@
     const segs = segmentNoteBlocks($('editorBody').value);
     const hasContent = segs.some(s => s.type !== 'blank');
     const html = [];
-    const virtualHtml = () => wysEditingHtml(-2, ui.wysDraft || '');
+    const virtualHtml = () => wysEditingHtml(-2, ui.wysDraft || '', 'paragraph');
     if (ui.wysEditIdx === -2 && ui.wysInsertAfterIdx < 0) html.push(virtualHtml());
     if (!hasContent && ui.wysEditIdx !== -2) {
       html.push('<div class="wys-placeholder" data-wys-placeholder="1">点按开始记录…</div>');
     } else {
       segs.forEach((seg, idx) => {
         if (ui.wysEditIdx === idx) {
-          html.push(wysEditingHtml(idx, ui.wysDraft != null ? ui.wysDraft : seg.raw));
+          html.push(wysEditingHtml(idx, ui.wysDraft != null ? ui.wysDraft : seg.raw, seg.type));
         } else if (seg.type === 'blank') {
           if (hasContent) html.push(`<div class="wys-blank" data-seg-idx="${idx}" data-seg-type="blank" title="点按在此输入"></div>`);
         } else {
@@ -4649,7 +4933,7 @@
   function autoGrowWysTextarea(ta) {
     if (!ta) return;
     ta.style.height = 'auto';
-    ta.style.height = `${Math.max(56, ta.scrollHeight + 4)}px`;
+    ta.style.height = `${Math.max(30, ta.scrollHeight + 2)}px`;
   }
 
   function applyEditorModeUi() {
@@ -4776,17 +5060,6 @@
     renderWysiwygEditor(true);
   }
 
-  function deleteWysBlock(idx) {
-    const segs = segmentNoteBlocks($('editorBody').value);
-    if (!segs[idx]) return;
-    ui.wysEditIdx = -1;
-    ui.wysDraft = null;
-    const nextSegs = wysRemoveSegment(segs, idx);
-    ui.wysSelectedIdx = Math.max(0, idx - 1);
-    applyEditorBodyEdit(joinNoteBlocks(nextSegs), 0);
-    renderWysiwygEditor(true);
-    showToast('已删除此块（可撤销）');
-  }
 
   function insertWysBlock(blockText) {
     commitWysEdit();
@@ -5474,8 +5747,10 @@
     const titleH = parsed.title ? 44 : 8;
     const innerW = maxW - 52;
     if (parsed.kind === 'tree') {
-      const maxLevel = Math.max(...parsed.nodes.map(n => n[1]), 0);
-      return titleH + (maxLevel + 1) * 104 + 16;
+      const layout = layoutTreeNodes(parsed.nodes, {});
+      const scale = Math.min(1.7, innerW / Math.max(1, layout.width));
+      if (scale < 0.85) return titleH + layout.visibleCount * 52 + 20; // 大纲式逐行
+      return titleH + layout.height * scale + 20;
     }
     if (parsed.type === 'heatmap') {
       const dim = daysInMonth(parsed.year, parsed.month);
@@ -5519,85 +5794,90 @@
     const innerH = item.h - (top - y) - 18;
 
     if (parsed.kind === 'tree') {
-      const roots = buildTreeNodes(parsed.nodes);
-      let leafCount = 0;
-      const assignLeaf = node => {
-        if (!node.children.length) {
-          node.leafX = leafCount;
-          leafCount++;
-        } else {
-          node.children.forEach(assignLeaf);
-          node.leafX = (node.children[0].leafX + node.children[node.children.length - 1].leafX) / 2;
-        }
-      };
-      roots.forEach(assignLeaf);
-      leafCount = Math.max(1, leafCount);
-      const slotW = innerW / leafCount;
-      const fontSize = slotW >= 110 ? 24 : slotW >= 84 ? 21 : slotW >= 62 ? 18 : 15;
-      const maxNodeW = leafCount <= 2 ? 300 : Math.max(52, Math.min(190, slotW - 10));
-      const measure = node => {
-        const units = [...node.text].reduce((s, ch) => s + (/[\u1100-\u9fff\uf900-\ufaff\uff00-\uffef]/.test(ch) ? 1 : 0.55), 0);
-        node.w = Math.max(64, Math.min(maxNodeW, units * fontSize + 36));
-        node.lines = wrapSvgLabel(node.text, Math.max(2.4, (node.w - 20) / fontSize), 3);
-        node.h = Math.max(52, node.lines.length * (fontSize + 5) + 20);
-        node.cx = innerX + (node.leafX + 0.5) * slotW;
-        node.children.forEach(measure);
-      };
-      roots.forEach(measure);
-      const levelH = {};
-      const collect = node => {
-        levelH[node.level] = Math.max(levelH[node.level] || 0, node.h);
-        node.children.forEach(collect);
-      };
-      roots.forEach(collect);
-      const levelTop = {};
-      let cursorY = top + 8;
-      Object.keys(levelH).map(Number).sort((a, b) => a - b).forEach(lv => {
-        levelTop[lv] = cursorY;
-        cursorY += levelH[lv] + 52;
-      });
-      const drawNode = node => {
-        const cy = levelTop[node.level] + levelH[node.level] / 2;
-        node.children.forEach(child => {
-          const childCy = levelTop[child.level] + levelH[child.level] / 2;
-          ctx.strokeStyle = child.color;
-          ctx.globalAlpha = 0.8;
-          ctx.lineWidth = 3;
-          ctx.beginPath();
-          ctx.moveTo(node.cx, cy + node.h / 2);
-          ctx.bezierCurveTo(node.cx, cy + node.h / 2 + 30, child.cx, childCy - child.h / 2 - 30, child.cx, childCy - child.h / 2);
-          ctx.stroke();
+      const layout = layoutTreeNodes(parsed.nodes, {});
+      const scale = Math.min(1.7, innerW / Math.max(1, layout.width));
+      if (scale < 0.85) {
+        // 节点多：大纲式逐行绘制，与笔记内一致，不重叠
+        let rowY = top + 6;
+        const walkOutline = node => {
+          const indent = Math.min(node.level, 8) * 34;
+          const isRoot = node.level === 0 && layout.roots.length === 1;
+          ctx.font = `${isRoot ? 'bold ' : '600 '}24px ${SHARE_FONT}`;
+          const textW = Math.min(innerW - indent - 44, ctx.measureText(node.text).width + 40);
+          const nx = innerX + indent;
+          if (isRoot) {
+            const grad = ctx.createLinearGradient(nx, rowY, nx + textW, rowY + 42);
+            grad.addColorStop(0, '#FFC65C');
+            grad.addColorStop(1, '#F08A00');
+            ctx.fillStyle = grad;
+          } else {
+            ctx.fillStyle = node.color;
+            ctx.globalAlpha = 0.18;
+          }
+          canvasRoundRect(ctx, nx, rowY, Math.max(70, textW), 42, 21);
+          ctx.fill();
           ctx.globalAlpha = 1;
-          drawNode(child);
-        });
-        const nx = Math.max(innerX - 14, Math.min(innerX + innerW - node.w + 14, node.cx - node.w / 2));
-        const ny = cy - node.h / 2;
-        const isRoot = node.level === 0 && roots.length === 1;
-        if (isRoot) {
-          const grad = ctx.createLinearGradient(nx, ny, nx + node.w, ny + node.h);
-          grad.addColorStop(0, '#FFC65C');
-          grad.addColorStop(1, '#F08A00');
-          ctx.fillStyle = grad;
-        } else {
-          ctx.fillStyle = node.color;
-          ctx.globalAlpha = 0.18;
-        }
-        canvasRoundRect(ctx, nx, ny, node.w, node.h, Math.min(26, node.h / 2));
-        ctx.fill();
-        ctx.globalAlpha = 1;
-        ctx.strokeStyle = node.color;
-        ctx.lineWidth = 2.4;
-        canvasRoundRect(ctx, nx, ny, node.w, node.h, Math.min(26, node.h / 2));
-        ctx.stroke();
-        ctx.fillStyle = isRoot ? '#241600' : palette.title;
-        ctx.font = `${isRoot ? 'bold ' : '600 '}${fontSize}px ${SHARE_FONT}`;
-        ctx.textAlign = 'center';
-        node.lines.forEach((ln, li) => {
-          ctx.fillText(ln, nx + node.w / 2, cy + (li - (node.lines.length - 1) / 2) * (fontSize + 5) + fontSize * 0.36);
-        });
-        ctx.textAlign = 'left';
-      };
-      roots.forEach(drawNode);
+          ctx.strokeStyle = node.color;
+          ctx.lineWidth = 2.2;
+          canvasRoundRect(ctx, nx, rowY, Math.max(70, textW), 42, 21);
+          ctx.stroke();
+          ctx.fillStyle = isRoot ? '#241600' : palette.title;
+          ctx.textAlign = 'left';
+          ctx.fillText(node.text, nx + 20, rowY + 30, Math.max(40, textW - 36));
+          rowY += 52;
+          node.children.forEach(walkOutline);
+        };
+        layout.roots.forEach(walkOutline);
+      } else {
+        const offsetX = innerX + (innerW - layout.width * scale) / 2;
+        const fontSize = layout.fontSize * scale;
+        const drawNode = node => {
+          const cx = offsetX + node.cx * scale;
+          const cy = top + 8 + node.cy * scale;
+          node.children.forEach(child => {
+            const childCx = offsetX + child.cx * scale;
+            const childCy = top + 8 + child.cy * scale;
+            ctx.strokeStyle = child.color;
+            ctx.globalAlpha = 0.8;
+            ctx.lineWidth = 3;
+            ctx.beginPath();
+            ctx.moveTo(cx, cy + node.h * scale / 2);
+            ctx.bezierCurveTo(cx, cy + node.h * scale / 2 + 30, childCx, childCy - child.h * scale / 2 - 30, childCx, childCy - child.h * scale / 2);
+            ctx.stroke();
+            ctx.globalAlpha = 1;
+            drawNode(child);
+          });
+          const nx = offsetX + node.x * scale;
+          const ny = top + 8 + node.y * scale;
+          const nw = node.w * scale;
+          const nh = node.h * scale;
+          const isRoot = node.level === 0 && layout.roots.length === 1;
+          if (isRoot) {
+            const grad = ctx.createLinearGradient(nx, ny, nx + nw, ny + nh);
+            grad.addColorStop(0, '#FFC65C');
+            grad.addColorStop(1, '#F08A00');
+            ctx.fillStyle = grad;
+          } else {
+            ctx.fillStyle = node.color;
+            ctx.globalAlpha = 0.18;
+          }
+          canvasRoundRect(ctx, nx, ny, nw, nh, Math.min(26, nh / 2));
+          ctx.fill();
+          ctx.globalAlpha = 1;
+          ctx.strokeStyle = node.color;
+          ctx.lineWidth = 2.4;
+          canvasRoundRect(ctx, nx, ny, nw, nh, Math.min(26, nh / 2));
+          ctx.stroke();
+          ctx.fillStyle = isRoot ? '#241600' : palette.title;
+          ctx.font = `${isRoot ? 'bold ' : '600 '}${fontSize}px ${SHARE_FONT}`;
+          ctx.textAlign = 'center';
+          node.lines.forEach((ln, li) => {
+            ctx.fillText(ln, nx + nw / 2, cy + (li - (node.lines.length - 1) / 2) * (fontSize + 5) + fontSize * 0.36);
+          });
+          ctx.textAlign = 'left';
+        };
+        layout.roots.forEach(drawNode);
+      }
     } else if (parsed.type === 'line') {
       const rows = parsed.rows;
       const values = rows.map(r => Number(r[1]) || 0);
@@ -8156,16 +8436,25 @@
       wysEl.addEventListener('click', e => {
         if (Date.now() - (ui.wysDragEndedAt || 0) < 700) return;
         if (e.target.closest('.md-task-cb')) return;
-        const actBtn = e.target.closest('[data-wys-act]');
-        if (actBtn) {
-          const act = actBtn.getAttribute('data-wys-act');
-          if (act === 'done') commitWysEdit();
-          else if (act === 'cancel') cancelWysEdit();
-          else if (act === 'delete') {
-            if (ui.wysEditIdx === -2) { ui.wysEditIdx = -1; ui.wysDraft = null; renderWysiwygEditor(true); }
-            else if (ui.wysEditIdx >= 0) deleteWysBlock(ui.wysEditIdx);
+        const expandBtn = e.target.closest('[data-chart-expand]');
+        if (expandBtn) {
+          const holder = expandBtn.closest('[data-chart-block="1"], [data-flash-block="1"], [data-table-block="1"]');
+          if (holder) {
+            openChartViewer(Number(holder.getAttribute('data-raw-start')), Number(holder.getAttribute('data-raw-end')));
           }
           return;
+        }
+        // 双击图表/表格/闪卡空白处进全屏（图上编辑元素不触发）
+        const chartHolder = e.target.closest('[data-chart-block="1"], [data-flash-block="1"], [data-table-block="1"]');
+        if (chartHolder && !e.target.closest('[data-inline-act], [data-inline-field], [data-inline-item], [data-inline-node], [data-inline-event], [data-inline-quad-item], [data-inline-title], [data-flash-action], [data-tree-toggle], [data-heat-day], button, input, textarea, select, a')) {
+          const key = `${chartHolder.getAttribute('data-raw-start')}:${chartHolder.getAttribute('data-raw-end')}`;
+          const now = Date.now();
+          if (ui.wysLastChartTap && ui.wysLastChartTap.key === key && now - ui.wysLastChartTap.at < 380) {
+            ui.wysLastChartTap = null;
+            openChartViewer(Number(chartHolder.getAttribute('data-raw-start')), Number(chartHolder.getAttribute('data-raw-end')));
+            return;
+          }
+          ui.wysLastChartTap = { key, at: now };
         }
         if (e.target.closest('#wysEditTextarea')) return;
         const blockEl = e.target.closest('[data-seg-idx]');
@@ -8323,10 +8612,10 @@
         wysPress.insertBeforeIdx = insertBefore;
       };
       wysEl.addEventListener('pointerdown', e => {
-        if (e.target.closest('[data-inline-act], [data-flash-action]')) e.preventDefault();
+        if (e.target.closest('[data-inline-act], [data-flash-action], [data-chart-expand]')) e.preventDefault();
         if (e.button !== undefined && e.button !== 0) return;
         if (ui.wysEditIdx !== -1) return;
-        if (e.target.closest('#wysEditTextarea, [data-wys-act], [data-wys-trailing], [data-wys-gap-after], .md-task-cb, a, .md-wiki-link, [data-flash-action], [data-inline-act], [data-inline-field], [data-heat-day], [data-tree-toggle], [data-backlink-id], input, select, textarea, button')) return;
+        if (e.target.closest('#wysEditTextarea, [data-wys-trailing], [data-wys-gap-after], .md-task-cb, a, .md-wiki-link, [data-flash-action], [data-inline-act], [data-inline-field], [data-heat-day], [data-tree-toggle], [data-backlink-id], input, select, textarea, button')) return;
         const blockEl = e.target.closest('[data-seg-idx]');
         if (!blockEl) return;
         const segIdx = Number(blockEl.getAttribute('data-seg-idx'));
@@ -8785,6 +9074,7 @@
 
   // ===== 统一返回栈 + 屏幕左右边缘侧滑返回上一步 =====
   function canGoBack() {
+    if (isChartViewerOpen()) return true;
     if (!$('popoverBackdrop').classList.contains('hidden')) return true;
     if (!$('modalBackdrop').classList.contains('hidden')) return true;
     if (!$('viewGraph').classList.contains('hidden')) return true;
@@ -8799,6 +9089,10 @@
   }
 
   function goBackStep() {
+    if (isChartViewerOpen()) {
+      closeChartViewer();
+      return true;
+    }
     if (!$('popoverBackdrop').classList.contains('hidden')) {
       closePopover();
       return true;
@@ -9567,6 +9861,7 @@
     mountStaticIcons();
     bindEvents();
     bindEdgeSwipeBack();
+    bindChartViewer();
     window.__mdNotesHandleBack = () => goBackStep();
     window.__mdNotesTestIncoming = file => handleIncomingExternalFile(file);
     renderHome();

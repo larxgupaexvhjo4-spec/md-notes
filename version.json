@@ -1,19 +1,19 @@
 {
-  "version": "1.16.0",
-  "versionCode": 17,
-  "publishedAt": "2026-12-26T00:00:00.000Z",
+  "version": "1.17.0",
+  "versionCode": 18,
+  "publishedAt": "2026-12-27T00:00:00.000Z",
   "forceUpdate": false,
   "notes": [
-    "修复长按弹出系统复制菜单：图表、树节点、标题、列表、卡片等渲染内容长按不再选字、不再弹复制/分享/全选菜单",
-    "全应用统一：只有正在打字的输入框（标题、正文、图内输入、搜索等）可以长按选字复制，其他地方一律不可选",
-    "长按图表/表格拖动排序、点图上元素编辑等手势不受影响"
+    "输入去掉框：点段落或空白就在原地直接打字，没有卡片框和完成/取消按钮，点别处自动保存",
+    "树状图修复重叠：节点按文字宽度排版不重叠不溢出，节点多时自动切换大纲式逐行显示",
+    "所有图表可全屏查看：点右上角放大图标或双击图表，双手捏合缩放、拖动平移、双击放大"
   ],
-  "apkUrl": "https://github.com/larxgupaexvhjo4-spec/md-notes/releases/download/v1.16.0/MdNotes-v1.16.0.apk",
+  "apkUrl": "https://github.com/larxgupaexvhjo4-spec/md-notes/releases/download/v1.17.0/MdNotes-v1.17.0.apk",
   "apkUrls": [
-    "https://hk.gh-proxy.org/https://github.com/larxgupaexvhjo4-spec/md-notes/releases/download/v1.16.0/MdNotes-v1.16.0.apk",
-    "https://gh-proxy.org/https://github.com/larxgupaexvhjo4-spec/md-notes/releases/download/v1.16.0/MdNotes-v1.16.0.apk",
-    "https://gh-proxy.com/https://github.com/larxgupaexvhjo4-spec/md-notes/releases/download/v1.16.0/MdNotes-v1.16.0.apk",
-    "https://ghproxy.net/https://github.com/larxgupaexvhjo4-spec/md-notes/releases/download/v1.16.0/MdNotes-v1.16.0.apk",
-    "https://github.com/larxgupaexvhjo4-spec/md-notes/releases/download/v1.16.0/MdNotes-v1.16.0.apk"
+    "https://hk.gh-proxy.org/https://github.com/larxgupaexvhjo4-spec/md-notes/releases/download/v1.17.0/MdNotes-v1.17.0.apk",
+    "https://gh-proxy.org/https://github.com/larxgupaexvhjo4-spec/md-notes/releases/download/v1.17.0/MdNotes-v1.17.0.apk",
+    "https://gh-proxy.com/https://github.com/larxgupaexvhjo4-spec/md-notes/releases/download/v1.17.0/MdNotes-v1.17.0.apk",
+    "https://ghproxy.net/https://github.com/larxgupaexvhjo4-spec/md-notes/releases/download/v1.17.0/MdNotes-v1.17.0.apk",
+    "https://github.com/larxgupaexvhjo4-spec/md-notes/releases/download/v1.17.0/MdNotes-v1.17.0.apk"
   ]
 }
