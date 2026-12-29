@@ -375,7 +375,7 @@
   }
 
 
-  // v1.18.0 首页笔记卡片：长按不动松手出操作菜单；长按后拖动，底部出现分享/移动/删除三区
+  // v2.0.0 首页笔记卡片：长按不动松手出操作菜单；长按后拖动，底部出现分享/移动/删除三区
   let noteDragBarEl = null;
   function ensureNoteDragBar() {
     if (noteDragBarEl) return noteDragBarEl;
@@ -391,8 +391,20 @@
   }
 
   function bindNoteCardPress(card, noteId, scope) {
+    // v2.0.0 宽容触发：长按 380ms 到时震动+底部三区出现；计时内微动不取消，
+    // 按住超过 300ms 后开始移动也直接进入拖拽（不用先停稳再拖）；
+    // move/up 挂 document，setPointerCapture 失败也不丢手势；pointercancel 不吞已触发的长按。
     let press = null;
     const suppressClick = () => { card.dataset.suppressClick = String(Date.now()); };
+
+    const zoneAt = (x, y) => {
+      if (!noteDragBarEl) return null;
+      for (const z of noteDragBarEl.querySelectorAll('.note-drag-zone')) {
+        const r = z.getBoundingClientRect();
+        if (x >= r.left && x <= r.right && y >= r.top - 18 && y <= r.bottom + 18) return z;
+      }
+      return null;
+    };
 
     const cleanup = () => {
       if (!press) return;
@@ -403,51 +415,48 @@
         noteDragBarEl.classList.remove('show');
         noteDragBarEl.querySelectorAll('.note-drag-zone.active').forEach(z => z.classList.remove('active'));
       }
-      document.removeEventListener('touchmove', blockTouchScroll, { passive: false });
+      document.removeEventListener('pointermove', onDocMove, { passive: false });
+      document.removeEventListener('pointerup', onDocUp);
+      document.removeEventListener('pointercancel', onDocCancel);
+      document.removeEventListener('touchmove', onDocTouchMove, { passive: false });
+      document.removeEventListener('touchend', onDocTouchEnd);
       press = null;
     };
-    const blockTouchScroll = e => { if (press && press.dragging) e.preventDefault(); };
 
-    const zoneAt = (x, y) => {
-      if (!noteDragBarEl) return null;
-      for (const z of noteDragBarEl.querySelectorAll('.note-drag-zone')) {
-        const r = z.getBoundingClientRect();
-        if (x >= r.left && x <= r.right && y >= r.top - 14 && y <= r.bottom + 14) return z;
+    const fireLong = () => {
+      if (!press || press.longFired) return;
+      press.longFired = true;
+      if (navigator.vibrate) try { navigator.vibrate(18); } catch (_) {}
+      if (press.dragEnabled && !press.edgeStart) {
+        ensureNoteDragBar().classList.add('show');
+        try { card.setPointerCapture(press.pointerId); } catch (_) {}
       }
-      return null;
     };
 
-    card.addEventListener('pointerdown', e => {
-      if (e.button !== undefined && e.button !== 0) return;
-      const dragEnabled = !ui.batchMode && scope.type !== 'trash';
-      press = {
-        startX: e.clientX, startY: e.clientY, pointerId: e.pointerId,
-        longFired: false, dragging: false, ghost: null, dragEnabled,
-        edgeStart: e.clientX < 24 || e.clientX > window.innerWidth - 24,
-        timer: setTimeout(() => {
-          if (!press) return;
-          press.longFired = true;
-          if (navigator.vibrate) try { navigator.vibrate(18); } catch (_) {}
-          if (press.dragEnabled && !press.edgeStart) {
-            ensureNoteDragBar().classList.add('show');
-            try { card.setPointerCapture(press.pointerId); } catch (_) {}
-            document.addEventListener('touchmove', blockTouchScroll, { passive: false });
-          }
-        }, 480)
-      };
-    });
+    const onDocTouchMove = e => { if (press && press.longFired && press.dragEnabled) e.preventDefault(); };
+    const onDocTouchEnd = e => {
+      if (!press || !press.longFired) return;
+      const t = e.changedTouches && e.changedTouches[0];
+      if (t) { press.lastX = t.clientX; press.lastY = t.clientY; }
+      finish(true);
+    };
 
-    card.addEventListener('pointermove', e => {
-      if (!press) return;
+    const onDocMove = e => {
+      if (!press || e.pointerId !== press.pointerId) return;
+      press.lastX = e.clientX; press.lastY = e.clientY;
       const dx = e.clientX - press.startX;
       const dy = e.clientY - press.startY;
+      const dist = Math.hypot(dx, dy);
       if (!press.longFired) {
-        if (Math.hypot(dx, dy) > 10) cleanup(); // 滚动/侧滑优先，取消长按
-        return;
+        // 按住够久后开始拖：不等计时器，直接触发长按进入拖拽
+        if (Date.now() - press.startAt >= 300 && dist >= 8) fireLong();
+        else if (dist > 28) cleanup(); // 明显滚动/侧滑才取消，微动不取消
+        if (!press || !press.longFired) return;
       }
       if (!press.dragEnabled || press.edgeStart) return;
+      e.preventDefault();
       if (!press.dragging) {
-        if (Math.hypot(dx, dy) < 12) return;
+        if (dist < 8) return;
         press.dragging = true;
         const rect = card.getBoundingClientRect();
         const ghost = card.cloneNode(true);
@@ -458,15 +467,12 @@
         ghost.style.height = `${rect.height}px`;
         document.body.appendChild(ghost);
         press.ghost = ghost;
-        press.ghostBaseX = rect.left;
-        press.ghostBaseY = rect.top;
         card.classList.add('drag-source-dim');
       }
-      e.preventDefault();
       press.ghost.style.transform = `translate(${dx}px, ${dy}px) scale(1.03)`;
       const zone = zoneAt(e.clientX, e.clientY);
       noteDragBarEl.querySelectorAll('.note-drag-zone').forEach(z => z.classList.toggle('active', z === zone));
-    }, { passive: false });
+    };
 
     const finish = (commit) => {
       if (!press) return;
@@ -487,9 +493,36 @@
       }
       // 拖动后松在空白/原处：取消，什么都不做
     };
-    card.addEventListener('pointermove', e => { if (press) { press.lastX = e.clientX; press.lastY = e.clientY; } });
-    card.addEventListener('pointerup', e => { if (press) { press.lastX = e.clientX; press.lastY = e.clientY; } finish(true); });
-    card.addEventListener('pointercancel', () => finish(false));
+    const onDocUp = e => {
+      if (!press || e.pointerId !== press.pointerId) return;
+      press.lastX = e.clientX; press.lastY = e.clientY;
+      finish(true);
+    };
+    const onDocCancel = e => {
+      if (!press || e.pointerId !== press.pointerId) return;
+      if (!press.longFired) { cleanup(); return; }
+      // 已长按触发：不直接消失，等 touchend/pointerup 收尾；兜底 600ms 后按菜单收尾
+      press.cancelFallback = setTimeout(() => finish(false), 600);
+    };
+
+    card.addEventListener('pointerdown', e => {
+      if (e.button !== undefined && e.button !== 0) return;
+      if (press) cleanup();
+      const dragEnabled = !ui.batchMode && scope.type !== 'trash';
+      press = {
+        startX: e.clientX, startY: e.clientY, lastX: e.clientX, lastY: e.clientY,
+        pointerId: e.pointerId, startAt: Date.now(),
+        longFired: false, dragging: false, ghost: null, dragEnabled,
+        edgeStart: e.clientX < 20 || e.clientX > window.innerWidth - 20,
+        timer: setTimeout(fireLong, 380)
+      };
+      document.addEventListener('pointermove', onDocMove, { passive: false });
+      document.addEventListener('pointerup', onDocUp);
+      document.addEventListener('pointercancel', onDocCancel);
+      document.addEventListener('touchmove', onDocTouchMove, { passive: false });
+      document.addEventListener('touchend', onDocTouchEnd);
+    });
+
     card.addEventListener('contextmenu', e => e.preventDefault());
     card.addEventListener('click', e => {
       const suppressedAt = Number(card.dataset.suppressClick || 0);
@@ -5028,14 +5061,16 @@
         if (ui.wysEditIdx === idx) {
           html.push(wysEditingHtml(idx, ui.wysDraft != null ? ui.wysDraft : seg.raw, seg.type));
         } else if (seg.type === 'blank') {
-          if (hasContent) html.push(`<div class="wys-blank" data-seg-idx="${idx}" data-seg-type="blank" title="点按在此输入"></div>`);
+          const nearDivider = (segs[idx - 1] && segs[idx - 1].type === 'divider') || (segs[idx + 1] && segs[idx + 1].type === 'divider');
+          if (hasContent) html.push(`<div class="wys-blank${nearDivider ? ' wys-blank-tight' : ''}" data-seg-idx="${idx}" data-seg-type="blank" title="点按在此输入"></div>`);
         } else {
           const inner = renderMarkdownPreview('', seg.raw, { bare: true, lineOffset: seg.startLine });
           html.push(`<div class="wys-block wys-type-${seg.type}${idx === ui.wysSelectedIdx ? ' wys-selected' : ''}" data-seg-idx="${idx}" data-seg-type="${seg.type}">${inner || `<pre class="md-code-block"><code>${escapeHtml(seg.raw)}</code></pre>`}</div>`);
         }
         if (ui.wysEditIdx === -2 && ui.wysInsertAfterIdx === idx) html.push(virtualHtml());
         else if (seg.type !== 'blank' && idx + 1 < segs.length && segs[idx + 1].type !== 'blank' && ui.wysEditIdx !== idx) {
-          html.push(`<div class="wys-gap" data-wys-gap-after="${idx}" title="点按在此输入"></div>`);
+          const tightGap = seg.type === 'divider' || segs[idx + 1].type === 'divider';
+          html.push(`<div class="wys-gap${tightGap ? ' wys-gap-tight' : ''}" data-wys-gap-after="${idx}" title="点按在此输入"></div>`);
         }
       });
     }
@@ -5767,8 +5802,8 @@
         return;
       }
       if (block.type === 'hr') {
-        laid.push({ kind: 'hr', x: padX, y: y + 14, w: maxW, style: block.style });
-        y += 36;
+        laid.push({ kind: 'hr', x: padX, y: y + 9, w: maxW, style: block.style });
+        y += 24;
         return;
       }
       if (block.type === 'chart') {

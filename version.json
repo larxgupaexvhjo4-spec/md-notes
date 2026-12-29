@@ -1,19 +1,19 @@
 {
-  "version": "1.18.0",
-  "versionCode": 19,
+  "version": "2.0.0",
+  "versionCode": 20,
   "publishedAt": "2026-12-29T00:00:00.000Z",
   "forceUpdate": false,
   "notes": [
-    "分割线改成OPPO式通栏细线，只占一行：实线、双线、虚线、手绘波浪四种样式",
-    "首页长按笔记卡片拖到底部，松手即可分享、移动或删除；长按不动仍弹出操作菜单",
-    "删除笔记后有撤销提示，误删可一键恢复"
+    "分割线紧挨上下文字，只占一行，不再上下留大空白",
+    "长按笔记卡片更容易触发：底部出现分享/移动/删除，拖过去松手即可",
+    "长按不动仍弹出操作菜单，删除带撤销"
   ],
-  "apkUrl": "https://github.com/larxgupaexvhjo4-spec/md-notes/releases/download/v1.18.0/MdNotes-v1.18.0.apk",
+  "apkUrl": "https://github.com/larxgupaexvhjo4-spec/md-notes/releases/download/v2.0.0/MdNotes-v2.0.0.apk",
   "apkUrls": [
-    "https://hk.gh-proxy.org/https://github.com/larxgupaexvhjo4-spec/md-notes/releases/download/v1.18.0/MdNotes-v1.18.0.apk",
-    "https://gh-proxy.org/https://github.com/larxgupaexvhjo4-spec/md-notes/releases/download/v1.18.0/MdNotes-v1.18.0.apk",
-    "https://gh-proxy.com/https://github.com/larxgupaexvhjo4-spec/md-notes/releases/download/v1.18.0/MdNotes-v1.18.0.apk",
-    "https://ghproxy.net/https://github.com/larxgupaexvhjo4-spec/md-notes/releases/download/v1.18.0/MdNotes-v1.18.0.apk",
-    "https://github.com/larxgupaexvhjo4-spec/md-notes/releases/download/v1.18.0/MdNotes-v1.18.0.apk"
+    "https://hk.gh-proxy.org/https://github.com/larxgupaexvhjo4-spec/md-notes/releases/download/v2.0.0/MdNotes-v2.0.0.apk",
+    "https://gh-proxy.org/https://github.com/larxgupaexvhjo4-spec/md-notes/releases/download/v2.0.0/MdNotes-v2.0.0.apk",
+    "https://gh-proxy.com/https://github.com/larxgupaexvhjo4-spec/md-notes/releases/download/v2.0.0/MdNotes-v2.0.0.apk",
+    "https://ghproxy.net/https://github.com/larxgupaexvhjo4-spec/md-notes/releases/download/v2.0.0/MdNotes-v2.0.0.apk",
+    "https://github.com/larxgupaexvhjo4-spec/md-notes/releases/download/v2.0.0/MdNotes-v2.0.0.apk"
   ]
 }
