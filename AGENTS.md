@@ -11,7 +11,7 @@
 6. **长按选字铁律**：全应用禁长按选字/弹系统复制菜单，仅正在打字的输入框（input/textarea/contenteditable）可长按选字复制；全局 CSS 禁选与 JS selectstart/contextmenu 守卫严禁删除或弱化；新增界面/功能必须遵守，验收时逐页长按检查。
 
 ## 2. 项目快照
-- **应用名 / 版本**：`md笔记` · `v2.0.9`（`versionCode: 29`）｜**包名**：`com.youhu.mdnotes`
+- **应用名 / 版本**：`md笔记` · `v2.1.0`（`versionCode: 30`）｜**包名**：`com.youhu.mdnotes`
 - **技术栈**：原生 HTML/CSS/JS 单页离线应用 + Capacitor 6 Android + 5 个原生插件
 - **在线试玩**：`https://larxgupaexvhjo4-spec.github.io/md-notes/www/`
 - **GitHub 仓**：`https://github.com/larxgupaexvhjo4-spec/md-notes`
@@ -58,5 +58,6 @@
 
 ## 5. CI、验收与发版速查
 - **防 429 CI 已固化**：`android/build.gradle` 置顶 Maven Central GCS 镜像；`.github/workflows/android-apk.yml` 已启用 `gradle/actions/setup-gradle@v4`（构建约 2m22s，纯改文档加 `[skip ci]`）。
+- **版本号逢十进位铁律**：补丁位每到 10 自动进 1 位，如 v2.0.9 后是 v2.1.0（不是 v2.0.10），v2.1.9 后是 v2.2.0；versionCode 照常 +1。
 - **发版 6 处版本号同步**：`package.json`、`package-lock.json`、`android/app/build.gradle`、`version.json`、前端版本常量、`README.md` 4 条免翻墙链接。
 - **云盘回写（每次更新必做铁律）**：每次功能更新或发版后，必须总结本次新增/改动功能，并同步回写 Google Drive `09_APP与制作/APP速查卡_md笔记`（Google Doc `1GZvwwkkOsDepPwN1b6afIkoeQhFr83BnSgwEhaK_T_I`、`.md` `1wWCzvFU2RKVhuqpOqyPFP1vEREOoK5Dh`、`BASE__*.txt` `1-8WyRfiFMowcTOKbFK8TdV9XzFrqvLQb`）及 `99_档案维护/变更记录`（`1hykjbDwLXWeZxO1w_futJwqkRgG7ZrcEoW5YqtcuFh0`），改完回读核验。

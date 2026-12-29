@@ -218,10 +218,62 @@
     document.documentElement.style.setProperty('--editor-body-size', `${s.bodyFontSize}px`);
   }
 
+  function applyHomeScales() {
+    const s = B.getSettings();
+    const rootEl = document.documentElement;
+    rootEl.style.setProperty('--capsule-scale', String((s.capsuleScale || 100) / 100));
+    rootEl.style.setProperty('--folder-scale', String((s.folderScale || 100) / 100));
+    rootEl.style.setProperty('--note-scale', String((s.noteScale || 100) / 100));
+    const pv = $('sizePreview');
+    if (pv) {
+      pv.style.setProperty('--capsule-scale', String((s.capsuleScale || 100) / 100));
+      pv.style.setProperty('--folder-scale', String((s.folderScale || 100) / 100));
+      pv.style.setProperty('--note-scale', String((s.noteScale || 100) / 100));
+    }
+  }
+
+  function refreshViewModeBtn() {
+    const btn = $('btnToggleViewMode');
+    if (!btn) return;
+    const list = B.getSettings().viewMode === 'list';
+    btn.innerHTML = renderUiIcon(list ? 'grid' : 'list', 18);
+    btn.setAttribute('aria-label', list ? '切换为网格模式' : '切换为列表模式');
+  }
+
+  // ===== 使用说明（图文） =====
+  function openGuideModal() {
+    const rows = [
+      ['plus', '新建', '短按右下角大加号新建笔记；长按大加号新建笔记本（文件夹）。'],
+      ['folder', '分组与主页', '上方标签切换分组；主页上方是文件夹小卡，下方是未归档笔记，按修改时间排序。搜索右边图标切换列表/网格。'],
+      ['edit', '直接编辑', '打开笔记就是可编辑的阅读界面，点哪里就在哪里打字，点别处自动保存，没有单独阅读模式。'],
+      ['listCheck', '长按多选', '长按笔记或文件夹进入多选，底部功能排随选中数量变化：分享、移动、置顶、私密、拆分、合并、删除。移动时可新建文件夹直接移入。'],
+      ['merge', '合体与拆分', '多选两篇以上点「合并」，悟天与特兰克斯先在两侧待命，确认后融合，闪光后打开合体笔记，点屏幕动画消失。单选点「拆分」可把一篇拆成多篇。原稿默认移入最近删除。'],
+      ['graph', '图表与闪卡', '底部工具栏插入柱状/饼/折线/树状等图表和闪卡，图上直接点选修改；双击或点放大图标全屏捏合缩放观看。'],
+      ['layers', '双链与图谱', '正文写 [[标题]] 链接到其他笔记，文末显示反向链接；分组页可看知识图谱。'],
+      ['lock', '私密与最近删除', '设为私密的笔记进私密区，指纹/手势解锁；删除先进最近删除，保留 30 天可还原。'],
+      ['share', '分享', '可转图片、.md 原文件、.docx 或纯文本分享；长按图表/表格/闪卡可单独分享成图片。'],
+      ['settings', '大小与更新', '设置里可调字号、分组标签、文件夹和笔记卡片大小（带预览）；检查版本更新可直接覆盖升级，笔记在 Documents/MarkdownNotes/ 真实目录。']
+    ];
+    showModal(
+      `<div class="sheet guide-sheet">
+        <div class="sheet-handle"></div>
+        <div class="sheet-header">
+          <h3 class="sheet-title">使用说明</h3>
+          <button class="pill-action-btn" id="guideClose">关闭</button>
+        </div>
+        <div class="guide-list">
+          ${rows.map(r => `<div class="guide-row"><span class="guide-icon">${renderUiIcon(r[0], 20)}</span><div class="guide-text"><strong>${r[1]}</strong><span>${r[2]}</span></div></div>`).join('')}
+        </div>
+      </div>`
+    );
+    $('guideClose').onclick = closeModal;
+  }
+
   // ===== 初始化静态图标 =====
   function mountStaticIcons() {
     $('btnOpenSearch').innerHTML = renderUiIcon('search', 18);
     $('btnHomeMore').innerHTML = renderUiIcon('more', 18);
+    refreshViewModeBtn();
     $('btnOpenManager').innerHTML = renderUiIcon('drawer', 20);
     $('btnNewNote').innerHTML = renderUiIcon('plus', 28);
     $('homeEmptyIcon').innerHTML = renderUiIcon('allNotes', 26);
@@ -278,6 +330,7 @@
     $('chevPattern').innerHTML = renderUiIcon('chevronRight', 16);
     $('chevScan').innerHTML = renderUiIcon('chevronRight', 16);
     if ($('chevWatchFolder')) $('chevWatchFolder').innerHTML = renderUiIcon('chevronRight', 16);
+    if ($('chevGuide')) $('chevGuide').innerHTML = renderUiIcon('chevronRight', 16);
     $('chevExport').innerHTML = renderUiIcon('chevronRight', 16);
     $('chevImport').innerHTML = renderUiIcon('chevronRight', 16);
     $('chevUpdate').innerHTML = renderUiIcon('chevronRight', 16);
@@ -372,6 +425,8 @@
     el.addEventListener('contextmenu', e => {
       e.preventDefault();
       clear();
+      if (fired) return;
+      fired = true;
       onLongPress();
     });
     el.addEventListener('click', e => {
@@ -831,6 +886,8 @@
 
     // 回收站或批量模式下隐藏新建 FAB
     $('btnNewNote').classList.toggle('hidden', scope.type === 'trash' || ui.batchMode);
+    refreshViewModeBtn();
+    applyHomeScales();
   }
 
   // ===== 批量编辑 / 批量分享 / 笔记合体模式 =====
@@ -971,18 +1028,6 @@
   function openHomeMoreMenu() {
     const s = B.getSettings();
     openPopover([
-      { id: 'edit', icon: 'edit', label: '编辑（批量多选）', onClick: () => enterBatchMode('edit') },
-      { id: 'batchShare', icon: 'share', label: '批量分享（图片 / .md）', onClick: () => enterBatchMode('share') },
-      { id: 'batchMerge', icon: 'merge', label: '合体（合并多篇笔记）', onClick: () => enterBatchMode('merge') },
-      {
-        id: 'view',
-        icon: s.viewMode === 'grid' ? 'list' : 'grid',
-        label: s.viewMode === 'grid' ? '切换为列表模式' : '切换为网格模式',
-        onClick: () => {
-          B.updateSettings({ viewMode: s.viewMode === 'grid' ? 'list' : 'grid' });
-          renderHome();
-        }
-      },
       { id: 'scan', icon: 'scan', label: '扫描外部 .md 导入', onClick: openScannerModal },
       { sep: true },
       {
@@ -1008,7 +1053,8 @@
         }
       },
       { sep: true },
-      { id: 'settings', icon: 'settings', label: '设置', onClick: openSettings }
+      { id: 'settings', icon: 'settings', label: '设置', onClick: openSettings },
+      { id: 'guide', icon: 'info', label: '使用说明', onClick: openGuideModal }
     ]);
   }
 
@@ -1027,6 +1073,7 @@
   }
 
   function closeModal() {
+    hideFusionStandby();
     const backdrop = $('modalBackdrop');
     backdrop.classList.add('hidden');
     backdrop.innerHTML = '';
@@ -8243,6 +8290,13 @@
     $('bodySizeVal').textContent = `${s.bodyFontSize}px`;
     $('fontPreviewTitle').style.fontSize = `${s.titleFontSize}px`;
     $('fontPreviewBody').style.fontSize = `${s.bodyFontSize}px`;
+    $('rangeCapsuleSize').value = s.capsuleScale || 100;
+    $('rangeFolderSize').value = s.folderScale || 100;
+    $('rangeNoteSize').value = s.noteScale || 100;
+    $('capsuleSizeVal').textContent = `${s.capsuleScale || 100}%`;
+    $('folderSizeVal').textContent = `${s.folderScale || 100}%`;
+    $('noteSizeVal').textContent = `${s.noteScale || 100}%`;
+    applyHomeScales();
 
     const bioBtn = $('toggleBiometric');
     bioBtn.classList.toggle('on', !!s.biometricEnabled);
@@ -8381,6 +8435,12 @@
     };
 
     $('btnHomeMore').onclick = openHomeMoreMenu;
+    $('btnToggleViewMode').onclick = () => {
+      const s = B.getSettings();
+      B.updateSettings({ viewMode: s.viewMode === 'grid' ? 'list' : 'grid' });
+      refreshViewModeBtn();
+      renderHome();
+    };
     $('popoverBackdrop').onclick = e => {
       if (e.target === $('popoverBackdrop')) closePopover();
     };
@@ -8487,7 +8547,11 @@
     };
     $('btnLockPrivateNow').onclick = () => lockPrivateZone(false);
 
-    $('btnNewNote').onclick = () => openEditor(null);
+    bindLongPress($('btnNewNote'), () => openEditor(null), () => {
+      if (navigator.vibrate) navigator.vibrate(15);
+      const parent = ui.viewScope.type === 'folder' ? ui.viewScope.path : '';
+      openNotebookModal({ defaultParent: parent });
+    });
 
     // 批量编辑 / 批量分享顶栏（全选 · 取消 · 完成）
     $('btnBatchCancel').onclick = () => {
@@ -9204,6 +9268,15 @@
       $('fontPreviewBody').style.fontSize = `${val}px`;
       applyEditorFontSizes();
     });
+    [['rangeCapsuleSize', 'capsuleScale', 'capsuleSizeVal'], ['rangeFolderSize', 'folderScale', 'folderSizeVal'], ['rangeNoteSize', 'noteScale', 'noteSizeVal']].forEach(([id, key, valId]) => {
+      $(id).addEventListener('input', e => {
+        const val = Number(e.target.value);
+        B.updateSettings({ [key]: val });
+        $(valId).textContent = `${val}%`;
+        applyHomeScales();
+      });
+    });
+    if ($('btnOpenGuide')) $('btnOpenGuide').onclick = openGuideModal;
     $('toggleBiometric').onclick = () => {
       const next = !B.getSettings().biometricEnabled;
       B.updateSettings({ biometricEnabled: next });
@@ -9613,6 +9686,35 @@
   // ===== v2.0.6 笔记合体融合动画：用户绿幕视频离线转 Alpha WebM，透明叠加在真实笔记界面上 =====
   let fusionPlaying = false;
   let skipFusionAnimation = null;
+  let fusionStandby = null; // 合体确认弹窗打开时两侧待命的静止首帧浮层
+  function showFusionStandby() {
+    if (fusionStandby || fusionPlaying) return;
+    if (window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+    const overlay = document.createElement('div');
+    overlay.className = 'fusion-overlay fusion-standby fusion-show';
+    overlay.setAttribute('aria-hidden', 'true');
+    overlay.innerHTML = '<video class="fusion-video" muted playsinline preload="auto"></video>';
+    document.body.appendChild(overlay);
+    fusionStandby = overlay;
+    const video = overlay.querySelector('.fusion-video');
+    video.muted = true;
+    const seekFirst = () => { try { video.pause(); video.currentTime = 0.01; } catch (_) {} };
+    video.addEventListener('loadeddata', seekFirst, { once: true });
+    const attach = () => {
+      if (fusionStandby !== overlay) return;
+      if (fusionBlobUrl) { video.src = fusionBlobUrl; video.load(); }
+      else setTimeout(attach, 300);
+    };
+    attach();
+  }
+  function hideFusionStandby() {
+    if (!fusionStandby || fusionPlaying) return;
+    const overlay = fusionStandby;
+    fusionStandby = null;
+    const video = overlay.querySelector('.fusion-video');
+    try { if (video) { video.pause(); video.removeAttribute('src'); video.load(); } } catch (_) {}
+    overlay.remove();
+  }
   let fusionBlobUrl = null;
   // 空闲时预解码合体动画，保证点击合并的手势内可同步 play()
   (function preloadFusion() {
@@ -9633,11 +9735,17 @@
     if (window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches) { doFlash(); onDone(); return; }
     fusionPlaying = true;
     let finished = false;
-    const overlay = document.createElement('div');
-    overlay.className = 'fusion-overlay';
-    overlay.setAttribute('aria-hidden', 'true');
-    overlay.innerHTML = '<video class="fusion-video" playsinline preload="auto"></video>';
-    document.body.appendChild(overlay);
+    let overlay = fusionStandby;
+    fusionStandby = null;
+    if (overlay) {
+      overlay.classList.remove('fusion-standby');
+    } else {
+      overlay = document.createElement('div');
+      overlay.className = 'fusion-overlay';
+      overlay.setAttribute('aria-hidden', 'true');
+      overlay.innerHTML = '<video class="fusion-video" muted playsinline preload="auto"></video>';
+      document.body.appendChild(overlay);
+    }
     const video = overlay.querySelector('.fusion-video');
     const finish = () => {
       if (finished) return;
@@ -9663,9 +9771,10 @@
     overlay.addEventListener('pointerdown', finish, { once: true });
     requestAnimationFrame(() => overlay.classList.add('fusion-show'));
     if (!fusionBlobUrl) { finish(); return; }
-    video.src = fusionBlobUrl;
+    video.muted = true; // v2.1.0 静音，用户嫌音效难听
+    if (!video.src) video.src = fusionBlobUrl;
+    try { video.currentTime = 0; } catch (_) {}
     video.playbackRate = 1.45;
-    if ('preservesPitch' in video) video.preservesPitch = true;
     const p = video.play();
     if (p && p.catch) p.catch(() => finish());
   }
@@ -9769,19 +9878,20 @@
         zone,
         moveOriginalsToTrash: trashOriginals
       });
+      if (merged) {
+        playFusionAnimation(
+          () => { openEditor(merged.id); },
+          () => { showToast('已合体 ' + orderIds.length + ' 篇笔记' + (trashOriginals ? '（原稿已移入回收站）' : ''), 2400); }
+        );
+      } else hideFusionStandby();
       closeModal();
       exitBatchMode();
       renderHome();
       renderManager();
-      if (merged) {
-        playFusionAnimation(
-          () => { openEditor(merged.id); },
-          () => { showToast(`已合体 ${orderIds.length} 篇笔记${trashOriginals ? '（原稿已移入回收站）' : ''}`, 2400); }
-        );
-      }
     };
 
     renderOrderList();
+    showFusionStandby();
   }
 
   // ===== 文件夹合并（多选≥2：并入第一个文件夹，可重命名，播融合动画） =====
@@ -9807,6 +9917,7 @@
         <button class="batch-share-primary" id="btnConfirmFolderMerge">${renderUiIcon('merge', 18)}<span>确认合并</span></button>
       </div>`
     );
+    showFusionStandby();
     $('fmCancel').onclick = closeModal;
     $('btnConfirmFolderMerge').onclick = () => {
       const nameVal = $('folderMergeNameInput').value.trim() || firstName;
@@ -9821,14 +9932,14 @@
           .forEach(n => B.moveNoteToFolder(n.id, target));
         B.deleteFolder(src);
       }
-      closeModal();
-      exitBatchMode();
-      renderHome();
-      renderManager();
       playFusionAnimation(
         () => { ui.viewScope = { type: 'folder', path: target }; renderHome(); },
         () => { showToast(`已合并 ${paths.length} 个文件夹`, 2400); }
       );
+      closeModal();
+      exitBatchMode();
+      renderHome();
+      renderManager();
     };
   }
 

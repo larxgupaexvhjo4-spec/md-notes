@@ -17,6 +17,7 @@
         <div class="topbar-left"></div>
         <div class="topbar-right topbar-right-4">
           <button class="circle-btn" id="btnOpenSearch" aria-label="搜索便签"></button>
+          <button class="circle-btn" id="btnToggleViewMode" aria-label="切换列表/网格模式"></button>
           <button class="circle-btn" id="btnHomeMore" aria-label="更多菜单"></button>
         </div>
       </header>
@@ -331,6 +332,38 @@
           </div>
         </div>
 
+        <div class="settings-group-title">主页大小（实时预览）</div>
+        <div class="settings-card">
+          <div class="size-preview" id="sizePreview">
+            <div class="size-preview-capsules">
+              <span class="capsule active"><span class="capsule-dot" style="background:#F5A623;color:#1A1200">≡</span><span>全部</span><span class="capsule-count">12</span></span>
+              <span class="capsule"><span class="capsule-dot" style="background:#3B82F6">▣</span><span>工作</span><span class="capsule-count">3</span></span>
+            </div>
+            <div class="size-preview-folders">
+              <span class="folder-card"><span class="folder-icon-badge" style="background:#F5A623">▣</span><span class="folder-card-name">笔记本</span><span class="folder-card-count">3篇</span></span>
+              <span class="folder-card"><span class="folder-icon-badge" style="background:#14B8A6">★</span><span class="folder-card-name">灵感</span><span class="folder-card-count">5篇</span></span>
+              <span class="folder-card"><span class="folder-icon-badge" style="background:#9C59F5">▤</span><span class="folder-card-name">读书</span><span class="folder-card-count">2篇</span></span>
+              <span class="folder-card"><span class="folder-icon-badge" style="background:#F06292">♥</span><span class="folder-card-name">生活</span><span class="folder-card-count">8篇</span></span>
+            </div>
+            <div class="size-preview-notes">
+              <span class="note-card"><span class="note-card-title">示例笔记</span><span class="note-card-preview">拖动下方滑杆，这里当场变大变小。</span><span class="note-card-meta">今天</span></span>
+              <span class="note-card"><span class="note-card-title">第二篇</span><span class="note-card-preview">主页卡片同步变化。</span><span class="note-card-meta">昨天</span></span>
+            </div>
+          </div>
+          <div class="slider-row">
+            <div class="slider-head"><span>分组标签大小</span><strong id="capsuleSizeVal">100%</strong></div>
+            <input type="range" id="rangeCapsuleSize" min="70" max="130" step="5" value="100">
+          </div>
+          <div class="slider-row">
+            <div class="slider-head"><span>文件夹大小</span><strong id="folderSizeVal">100%</strong></div>
+            <input type="range" id="rangeFolderSize" min="70" max="140" step="5" value="100">
+          </div>
+          <div class="slider-row">
+            <div class="slider-head"><span>笔记卡片大小</span><strong id="noteSizeVal">100%</strong></div>
+            <input type="range" id="rangeNoteSize" min="70" max="140" step="5" value="100">
+          </div>
+        </div>
+
         <div class="settings-group-title">私密锁（同手机解锁）</div>
         <div class="settings-card">
           <div class="settings-row">
@@ -407,9 +440,16 @@
           <button class="settings-row" id="btnCheckUpdate">
             <div class="settings-row-label">
               <strong>检查版本更新</strong>
-              <span id="versionLabel">当前版本 v2.0.9（预览版模拟环境）</span>
+              <span id="versionLabel">当前版本 v2.1.0（预览版模拟环境）</span>
             </div>
             <span class="tree-chevron" id="chevUpdate"></span>
+          </button>
+          <button class="settings-row" id="btnOpenGuide">
+            <div class="settings-row-label">
+              <strong>使用说明</strong>
+              <span>图文讲清主要功能与手势</span>
+            </div>
+            <span class="tree-chevron" id="chevGuide"></span>
           </button>
           <button class="settings-row" id="btnResetDemo">
             <div class="settings-row-label">
@@ -455,8 +495,8 @@
   </div>
 
   <script>
-    const APP_VERSION = '2.0.9';
-    const APP_VERSION_CODE = 29;
+    const APP_VERSION = '2.1.0';
+    const APP_VERSION_CODE = 30;
   </script>
   <script src="js/data.js"></script>
   <script src="js/fs-bridge.js"></script>
