@@ -912,9 +912,36 @@
 
   // 卡片间隙随机龙珠装饰（1~7星，纯装饰不挡操作；设置可关）
   function dragonBallSvg(stars) {
-    const pos = {1:[[50,50]],2:[[38,38],[62,62]],3:[[50,32],[34,62],[66,62]],4:[[36,36],[64,36],[36,64],[64,64]],5:[[50,50],[32,32],[68,32],[32,68],[68,68]],6:[[36,28],[64,28],[36,50],[64,50],[36,72],[64,72]],7:[[50,24],[30,42],[70,42],[50,52],[30,68],[70,68],[50,80]]}[stars] || [[50,50]];
-    const star = (x,y) => `<path transform="translate(${x} ${y}) scale(0.9)" d="M0,-7 L2,-2.2 L7,-2.2 L3,1 L4.4,6 L0,3 L-4.4,6 L-3,1 L-7,-2.2 L-2,-2.2 Z" fill="#D92323"/>`;
-    return `<svg viewBox="0 0 100 100" aria-hidden="true"><defs><radialGradient id="dbg${stars}" cx="35%" cy="30%" r="80%"><stop offset="0%" stop-color="#FFD27A"/><stop offset="55%" stop-color="#FF9E1B"/><stop offset="100%" stop-color="#E56F00"/></radialGradient></defs><circle cx="50" cy="50" r="46" fill="url(#dbg${stars})"/><ellipse cx="34" cy="28" rx="16" ry="9" fill="rgba(255,255,255,.55)" transform="rotate(-25 34 28)"/>${pos.map(p=>star(p[0],p[1])).join('')}</svg>`;
+    // 立体半透明橙球：红星骰子式排布（六星两列各三），玻璃高光+球面光影+底部反光
+    const pos = {1:[[50,54]],2:[[36,38],[64,66]],3:[[34,36],[52,52],[68,68]],4:[[36,38],[64,38],[36,66],[64,66]],5:[[36,36],[64,36],[50,52],[36,68],[64,68]],6:[[37,32],[63,32],[37,52],[63,52],[37,72],[63,72]],7:[[32,36],[50,34],[68,36],[50,54],[32,70],[50,72],[68,70]]}[stars] || [[50,54]];
+    const star = (x,y) => `<path transform="translate(${x} ${y})" d="M0,-8 L2.3,-2.6 L8,-2.5 L3.4,1.2 L5,7 L0,3.6 L-5,7 L-3.4,1.2 L-8,-2.5 L-2.3,-2.6 Z" fill="#C8102E" opacity="0.92"/>`;
+    const uid = 'db' + stars + Math.floor(Math.random()*1e6);
+    return `<svg viewBox="0 0 100 100" aria-hidden="true"><defs>
+      <radialGradient id="${uid}g" cx="34%" cy="28%" r="85%">
+        <stop offset="0%" stop-color="#FFE9B8" stop-opacity="0.95"/>
+        <stop offset="28%" stop-color="#FFB84D" stop-opacity="0.92"/>
+        <stop offset="62%" stop-color="#F68B1F" stop-opacity="0.94"/>
+        <stop offset="88%" stop-color="#D96A06" stop-opacity="0.97"/>
+        <stop offset="100%" stop-color="#B84E00"/>
+      </radialGradient>
+      <radialGradient id="${uid}s" cx="50%" cy="50%" r="50%">
+        <stop offset="78%" stop-color="rgba(120,45,0,0)"/>
+        <stop offset="94%" stop-color="rgba(120,45,0,0.28)"/>
+        <stop offset="100%" stop-color="rgba(90,30,0,0.45)"/>
+      </radialGradient>
+      <clipPath id="${uid}c"><circle cx="50" cy="50" r="47"/></clipPath>
+    </defs>
+    <ellipse cx="50" cy="94" rx="34" ry="5" fill="rgba(0,0,0,0.35)"/>
+    <circle cx="50" cy="50" r="47" fill="url(#${uid}g)"/>
+    <g clip-path="url(#${uid}c)">${pos.map(p=>star(p[0],p[1])).join('')}
+      <circle cx="50" cy="50" r="47" fill="url(#${uid}s)"/>
+      <ellipse cx="50" cy="96" rx="38" ry="14" fill="rgba(255,190,90,0.35)"/>
+    </g>
+    <circle cx="33" cy="27" r="13" fill="rgba(255,244,214,0.55)"/>
+    <circle cx="31" cy="25" r="6.5" fill="rgba(255,255,255,0.95)"/>
+    <path d="M14 74 A44 44 0 0 0 86 74" fill="none" stroke="rgba(255,205,120,0.75)" stroke-width="2.4" stroke-linecap="round"/>
+    <circle cx="50" cy="50" r="47" fill="none" stroke="rgba(146,64,0,0.35)" stroke-width="1"/>
+    </svg>`;
   }
   function decorateDragonBalls() {
     document.querySelectorAll('.dragon-ball').forEach(el => el.remove());
