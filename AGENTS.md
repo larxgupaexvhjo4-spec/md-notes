@@ -11,7 +11,7 @@
 6. **长按选字铁律**：全应用禁长按选字/弹系统复制菜单，仅正在打字的输入框（input/textarea/contenteditable）可长按选字复制；全局 CSS 禁选与 JS selectstart/contextmenu 守卫严禁删除或弱化；新增界面/功能必须遵守，验收时逐页长按检查。
 
 ## 2. 项目快照
-- **应用名 / 版本**：`md笔记` · `v2.0.1`（`versionCode: 21`）｜**包名**：`com.youhu.mdnotes`
+- **应用名 / 版本**：`md笔记` · `v2.0.2`（`versionCode: 22`）｜**包名**：`com.youhu.mdnotes`
 - **技术栈**：原生 HTML/CSS/JS 单页离线应用 + Capacitor 6 Android + 5 个原生插件
 - **在线试玩**：`https://larxgupaexvhjo4-spec.github.io/md-notes/www/`
 - **GitHub 仓**：`https://github.com/larxgupaexvhjo4-spec/md-notes`
@@ -28,7 +28,7 @@
 | `L586` | 顶部 `⋮` 菜单 | `// ===== 顶部 ⋮ 弹出菜单 =====` |
 | `L659–L910` | 通用 Modal 与快捷操作菜单（含长按「拆分」） | `// ===== 通用 Modal 控制 =====` / `快捷操作菜单` |
 | `L911–L1073` | 文件夹树选择器 / 新建编辑笔记本 | `// ===== 文件夹树选择器` / `新建 / 编辑笔记本弹窗` |
-| `L1074` | 分组管理页与长按拖拽嵌套 | `renderFolderTreeNodes` (`L1112`)、`renderManager` (`L1325`) |
+| `L1074` | 分组管理页与长按进多选+底部功能排（v2.0.2，替代拖拽三区）
 | `L1413` | 极简纯文本编辑页 | `openEditor` (`L1414`)；`openHistoryModal` (`L1555`) |
 | `L1726` | 纯净阅读视图 + 段落纯文本复制 | `renderMarkdownPreview` (`L1726`)、`toggleEditorPreview` (`L1880`) |
 | `L1963` | 页内查找替换 & 文档大纲 | `openEditorFindBar` (`L1963`)、`openOutlineModal` (`L2170`) |

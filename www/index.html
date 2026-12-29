@@ -25,12 +25,12 @@
 
       <header class="topbar hidden" id="homeTopbarBatch">
         <div class="topbar-left">
-          <span class="topbar-title batch-count" id="batchCountText">已选 0 项</span>
+          <button class="pill-action-btn compact" id="btnBatchCancel">取消</button>
         </div>
+        <span class="topbar-title batch-count" id="batchCountText">已选择 0 项</span>
         <div class="topbar-right batch-actions">
           <button class="pill-action-btn compact" id="btnBatchSelectAll">全选</button>
-          <button class="pill-action-btn compact" id="btnBatchCancel">取消</button>
-          <button class="pill-action-btn compact primary" id="btnBatchDone">完成</button>
+          <button class="pill-action-btn compact primary hidden" id="btnBatchDone">完成</button>
         </div>
       </header>
 
@@ -68,10 +68,12 @@
       <button class="fab" id="btnNewNote" aria-label="新建便签"></button>
 
       <div class="batch-bar hidden" id="batchBar">
-        <button class="batch-btn" id="btnBatchPin"></button>
-        <button class="batch-btn" id="btnBatchMove"></button>
         <button class="batch-btn" id="btnBatchShare"></button>
+        <button class="batch-btn" id="btnBatchMove"></button>
         <button class="batch-btn" id="btnBatchPrivate"></button>
+        <button class="batch-btn" id="btnBatchPin"></button>
+        <button class="batch-btn" id="btnBatchMerge"></button>
+        <button class="batch-btn" id="btnBatchRename"></button>
         <button class="batch-btn danger" id="btnBatchDelete"></button>
       </div>
 
@@ -246,6 +248,13 @@
         <button type="button" class="editor-tool-btn" id="btnEditorBullet" aria-label="圆点符号">圆点</button>
         <button type="button" class="editor-tool-btn" id="btnEditorNumber" aria-label="数字符号">数字</button>
       </div>
+      <div class="batch-bar block-action-bar hidden" id="blockActionBar">
+        <button class="batch-btn" id="btnBlockShare"></button>
+        <button class="batch-btn" id="btnBlockUp"></button>
+        <button class="batch-btn" id="btnBlockDown"></button>
+        <button class="batch-btn danger" id="btnBlockDelete"></button>
+        <button class="batch-btn" id="btnBlockCancel"></button>
+      </div>
     </section>
 
     <!-- 4.4. 知识图谱（双链关系图，整图适配屏幕） -->
@@ -399,7 +408,7 @@
           <button class="settings-row" id="btnCheckUpdate">
             <div class="settings-row-label">
               <strong>检查版本更新</strong>
-              <span id="versionLabel">当前版本 v2.0.1（预览版模拟环境）</span>
+              <span id="versionLabel">当前版本 v2.0.2（预览版模拟环境）</span>
             </div>
             <span class="tree-chevron" id="chevUpdate"></span>
           </button>
@@ -447,8 +456,8 @@
   </div>
 
   <script>
-    const APP_VERSION = '2.0.1';
-    const APP_VERSION_CODE = 21;
+    const APP_VERSION = '2.0.2';
+    const APP_VERSION_CODE = 22;
   </script>
   <script src="js/data.js"></script>
   <script src="js/fs-bridge.js"></script>

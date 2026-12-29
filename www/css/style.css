@@ -1968,57 +1968,21 @@ input[type="range"] {
   flex-shrink: 0;
 }
 
-/* v1.18.0 长按笔记卡片拖到底部操作 */
-.note-drag-ghost {
-  position: fixed;
-  z-index: 90;
-  pointer-events: none;
-  opacity: 0.92;
-  box-shadow: 0 14px 34px rgba(0, 0, 0, 0.45);
-  border-color: var(--accent) !important;
-  margin: 0;
+/* v2.0.2 长按多选：文件夹勾选圈 + 块底部功能排 */
+.folder-card { position: relative; }
+.folder-card.selected { border-color: var(--accent); background: var(--accent-soft); }
+.folder-select-circle {
+  position: absolute; top: 5px; right: 5px;
+  width: 17px; height: 17px; border-radius: 50%;
+  border: 1.6px solid var(--text-muted);
+  display: inline-flex; align-items: center; justify-content: center;
+  color: #1A1200; background: var(--surface);
 }
-.note-card.drag-source-dim, .folder-card.drag-source-dim { opacity: 0.35; }
-.note-drag-bar {
-  position: fixed;
-  left: 12px;
-  right: 12px;
-  bottom: calc(14px + var(--safe-bottom));
-  z-index: 91;
-  display: flex;
-  gap: 10px;
-  transform: translateY(130%);
-  opacity: 0;
-  transition: transform 0.18s ease, opacity 0.18s ease;
-  pointer-events: none;
-}
-.note-drag-bar.show { transform: translateY(0); opacity: 1; }
-.note-drag-zone {
-  flex: 1;
-  min-height: 64px;
-  border-radius: 18px;
-  background: var(--surface-elev);
-  border: 1px solid var(--border);
-  color: var(--text-primary);
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  gap: 5px;
-  font-size: 13px;
-  font-weight: 600;
-  transition: background 0.12s ease, border-color 0.12s ease, transform 0.12s ease;
-}
-.note-drag-zone.active {
-  background: var(--accent-soft);
-  border-color: var(--accent);
-  transform: scale(1.04);
-}
-.note-drag-zone.danger.active {
-  background: rgba(255, 77, 94, 0.16);
-  border-color: var(--danger);
-  color: var(--danger);
-}
+.folder-card.selected .folder-select-circle { background: var(--accent); border-color: var(--accent); }
+.batch-btn:disabled { opacity: 0.35; }
+.batch-btn span { white-space: nowrap; }
+.block-action-bar { position: relative; }
+.wys-block.wys-selected { outline: 2px solid var(--accent); outline-offset: 2px; }
 
 .dialog-card {
   width: 100%;
@@ -3892,7 +3856,7 @@ button.md-heat-cell { cursor: pointer; }
 /* ===== v1.13.0 所见即所得编辑（统一阅读/编辑界面） ===== */
 .editor-wysiwyg { padding-bottom: 24px; }
 .wys-block { border-radius: 12px; }
-.wys-block.wys-selected { outline: none; }
+
 .wys-type-paragraph, .wys-type-heading, .wys-type-list, .wys-type-task,
 .wys-type-quote, .wys-type-table, .wys-type-code { cursor: text; }
 .wys-blank { height: 18px; cursor: text; }
@@ -4023,20 +3987,8 @@ button.md-quad-pill { font-family: inherit; cursor: pointer; }
 }
 .md-flash-inline-edit { font-size: 14px; }
 
-/* ===== v1.15.0 无黄框编辑 + 尾部自动输入 + 长按拖动排序 ===== */
+/* ===== v1.15.0 无黄框编辑 + 尾部自动输入 ===== */
 .wys-block { position: relative; }
-.wys-is-dragging, .wys-dragging { touch-action: none; }
-.wys-dragging {
-  z-index: 6; opacity: 0.94; cursor: grabbing;
-  box-shadow: 0 14px 34px rgba(0, 0, 0, 0.38);
-  border-radius: 16px;
-}
-.wys-drop-before::before, .wys-drop-after::after {
-  content: ''; position: absolute; left: 4px; right: 4px; height: 3px;
-  border-radius: 999px; background: var(--accent); z-index: 5; pointer-events: none;
-}
-.wys-drop-before::before { top: -7px; }
-.wys-drop-after::after { bottom: -7px; }
 
 
 /* ===== v1.17.0 树大纲式 + 图表全屏查看器 ===== */
