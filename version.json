@@ -1,6 +1,6 @@
 {
-  "version": "2.1.0",
-  "versionCode": 30,
+  "version": "2.1.1",
+  "versionCode": 31,
   "publishedAt": "2026-12-29T00:00:00.000Z",
   "forceUpdate": false,
   "notes": [
@@ -8,12 +8,12 @@
     "主页菜单精简，列表/网格开关移到搜索右边，新增图文使用说明",
     "分组标签缩小，设置可调标签/文件夹/笔记卡片大小带预览；长按大加号新建笔记本"
   ],
-  "apkUrl": "https://github.com/larxgupaexvhjo4-spec/md-notes/releases/download/v2.1.0/MdNotes-v2.1.0.apk",
+  "apkUrl": "https://github.com/larxgupaexvhjo4-spec/md-notes/releases/download/v2.1.1/MdNotes-v2.1.1.apk",
   "apkUrls": [
-    "https://hk.gh-proxy.org/https://github.com/larxgupaexvhjo4-spec/md-notes/releases/download/v2.1.0/MdNotes-v2.1.0.apk",
-    "https://gh-proxy.org/https://github.com/larxgupaexvhjo4-spec/md-notes/releases/download/v2.1.0/MdNotes-v2.1.0.apk",
-    "https://gh-proxy.com/https://github.com/larxgupaexvhjo4-spec/md-notes/releases/download/v2.1.0/MdNotes-v2.1.0.apk",
-    "https://ghproxy.net/https://github.com/larxgupaexvhjo4-spec/md-notes/releases/download/v2.1.0/MdNotes-v2.1.0.apk",
-    "https://github.com/larxgupaexvhjo4-spec/md-notes/releases/download/v2.1.0/MdNotes-v2.1.0.apk"
+    "https://hk.gh-proxy.org/https://github.com/larxgupaexvhjo4-spec/md-notes/releases/download/v2.1.1/MdNotes-v2.1.1.apk",
+    "https://gh-proxy.org/https://github.com/larxgupaexvhjo4-spec/md-notes/releases/download/v2.1.1/MdNotes-v2.1.1.apk",
+    "https://gh-proxy.com/https://github.com/larxgupaexvhjo4-spec/md-notes/releases/download/v2.1.1/MdNotes-v2.1.1.apk",
+    "https://ghproxy.net/https://github.com/larxgupaexvhjo4-spec/md-notes/releases/download/v2.1.1/MdNotes-v2.1.1.apk",
+    "https://github.com/larxgupaexvhjo4-spec/md-notes/releases/download/v2.1.1/MdNotes-v2.1.1.apk"
   ]
 }

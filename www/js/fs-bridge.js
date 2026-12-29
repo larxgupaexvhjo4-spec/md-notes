@@ -711,6 +711,7 @@
     // 补全缺失配置项（兼容老版本缓存）
     state.meta.pinnedNotes = Array.isArray(state.meta.pinnedNotes) ? state.meta.pinnedNotes : [];
     state.meta.pinnedFolders = Array.isArray(state.meta.pinnedFolders) ? state.meta.pinnedFolders : [];
+    state.meta.privateFolders = Array.isArray(state.meta.privateFolders) ? state.meta.privateFolders : [];
     state.meta.folderOrder = Array.isArray(state.meta.folderOrder) ? state.meta.folderOrder : [];
     state.meta.folderMeta = state.meta.folderMeta || {};
     state.meta.trashMeta = state.meta.trashMeta || {};
@@ -726,6 +727,7 @@
         folderScale: 100,
         noteScale: 100,
         biometricEnabled: true,
+        dragonBalls: true,
         patternHash: null,
         rootPath: 'Documents/MarkdownNotes/',
         watchFolder: Object.assign({}, DEFAULT_WATCH_FOLDER)
@@ -799,6 +801,34 @@
     return true;
   }
 
+  function isFolderPrivate(folderPath) {
+    if (!folderPath) return false;
+    return (state.meta.privateFolders || []).some(p => folderPath === p || folderPath.startsWith(p + '/'));
+  }
+  function isPrivateFolderRoot(folderPath) {
+    return (state.meta.privateFolders || []).includes(folderPath);
+  }
+  function setFolderPrivate(folderPath, on) {
+    if (!folderPath) return false;
+    state.meta.privateFolders = state.meta.privateFolders || [];
+    if (on) {
+      // 祖先已私密则无需重复登记；登记时清掉其子夹的冗余登记
+      if (!isFolderPrivate(folderPath)) {
+        state.meta.privateFolders = state.meta.privateFolders.filter(p => !p.startsWith(folderPath + '/'));
+        state.meta.privateFolders.push(folderPath);
+      }
+    } else {
+      state.meta.privateFolders = state.meta.privateFolders.filter(p => p !== folderPath);
+    }
+    persist(); syncMetaToDisk(); return true;
+  }
+  function getPrivateFolders() {
+    return state.folders.filter(f => isPrivateFolderRoot(f.path));
+  }
+  function noteInPrivateFolder(note) {
+    return note.zone === 'normal' && isFolderPrivate(note.folderPath || '');
+  }
+
   function setFolderPinned(folderPath, pinned) {
     const idx = state.meta.pinnedFolders.indexOf(folderPath);
     if (pinned && idx === -1) state.meta.pinnedFolders.push(folderPath);
@@ -843,7 +873,7 @@
 
   function getDirectSubfolders(parentPath) {
     const order = state.meta.folderOrder || [];
-    const list = state.folders.filter(f => getParentPath(f.path) === parentPath);
+    const list = state.folders.filter(f => getParentPath(f.path) === parentPath && (isFolderPrivate(parentPath) || !isFolderPrivate(f.path)));
     list.sort((a, b) => {
       const pa = isFolderPinned(a.path) ? 1 : 0;
       const pb = isFolderPinned(b.path) ? 1 : 0;
@@ -875,6 +905,7 @@
   function countNotesInFolder(folderPath, recursive = true) {
     return state.notes.filter(n => {
       if (n.zone !== 'normal') return false;
+      if (!isFolderPrivate(folderPath) && noteInPrivateFolder(n)) return false;
       if (!recursive) return n.folderPath === folderPath;
       if (!folderPath) return true;
       return n.folderPath === folderPath || n.folderPath.startsWith(folderPath + '/');
@@ -882,11 +913,11 @@
   }
 
   function countAllNormalNotes() {
-    return state.notes.filter(n => n.zone === 'normal').length;
+    return state.notes.filter(n => n.zone === 'normal' && !noteInPrivateFolder(n)).length;
   }
 
   function countPrivateNotes() {
-    return state.notes.filter(n => n.zone === 'private').length;
+    return state.notes.filter(n => n.zone === 'private' || noteInPrivateFolder(n)).length;
   }
 
   function countTrashNotes() {
@@ -907,7 +938,7 @@
   function getNotesForView(viewScope) {
     // viewScope: { type: 'folder', path } | { type: 'all' } | { type: 'private' } | { type: 'trash' }
     if (viewScope.type === 'all') {
-      return sortNotes(state.notes.filter(n => n.zone === 'normal'));
+      return sortNotes(state.notes.filter(n => n.zone === 'normal' && !noteInPrivateFolder(n)));
     }
     if (viewScope.type === 'private') {
       return sortNotes(state.notes.filter(n => n.zone === 'private'));
@@ -1190,6 +1221,7 @@
     });
     // 更新 pinnedFolders / folderOrder
     state.meta.pinnedFolders = state.meta.pinnedFolders.map(replacePref);
+    state.meta.privateFolders = (state.meta.privateFolders || []).map(replacePref);
     state.meta.folderOrder = (state.meta.folderOrder || []).map(replacePref);
     // 更新 folderMeta
     const nextFolderMeta = {};
@@ -1259,6 +1291,7 @@
     affectedNotes.forEach(n => moveNoteToTrash(n.id));
     state.folders = state.folders.filter(f => f.path !== folderPath && !f.path.startsWith(folderPath + '/'));
     state.meta.pinnedFolders = state.meta.pinnedFolders.filter(p => p !== folderPath && !p.startsWith(folderPath + '/'));
+    state.meta.privateFolders = (state.meta.privateFolders || []).filter(p => p !== folderPath && !p.startsWith(folderPath + '/'));
     state.meta.folderOrder = (state.meta.folderOrder || []).filter(p => p !== folderPath && !p.startsWith(folderPath + '/'));
     Object.keys(state.meta.folderMeta).forEach(k => {
       if (k === folderPath || k.startsWith(folderPath + '/')) delete state.meta.folderMeta[k];
@@ -1310,16 +1343,17 @@
     if (!q) return [];
     let pool;
     if (scope === 'private') {
-      pool = state.notes.filter(n => n.zone === 'private');
+      pool = state.notes.filter(n => n.zone === 'private' || noteInPrivateFolder(n));
     } else if (scope === 'folder') {
       const target = folderPath || '';
       pool = state.notes.filter(n => {
         if (n.zone !== 'normal') return false;
+        if (!isFolderPrivate(target) && noteInPrivateFolder(n)) return false;
         if (!target) return n.folderPath === '';
         return n.folderPath === target || n.folderPath.startsWith(target + '/');
       });
     } else {
-      pool = state.notes.filter(n => n.zone === 'normal');
+      pool = state.notes.filter(n => n.zone === 'normal' && !noteInPrivateFolder(n));
     }
     return sortNotes(
       pool.filter(n =>
@@ -1903,6 +1937,10 @@
     isNotePinned,
     setNotePinned,
     setFolderPinned,
+    isFolderPrivate,
+    isPrivateFolderRoot,
+    setFolderPrivate,
+    getPrivateFolders,
     getParentPath,
     getBaseName,
     getRelPath,

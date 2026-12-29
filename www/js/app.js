@@ -367,6 +367,13 @@
       );
     });
 
+    chips.push(
+      `<button class="capsule ${ui.viewScope.type === 'private' ? 'active' : ''}" data-cap-type="private">
+        <span class="capsule-dot" style="background:#7C5CFC;color:#fff">${renderUiIcon('lock', 13)}</span>
+        <span>私密</span>
+        <span class="capsule-count">${B.countPrivateNotes()}</span>
+      </button>`
+    );
     const trashCount = B.countTrashNotes();
     chips.push(
       `<button class="capsule ${ui.viewScope.type === 'trash' ? 'active' : ''}" data-cap-type="trash">
@@ -382,6 +389,7 @@
         const type = btn.getAttribute('data-cap-type');
         const path = btn.getAttribute('data-cap-path') || '';
         exitBatchMode();
+        if (type === 'private') { enterPrivateZone(); return; }
         if ((type === 'folder' && ui.viewScope.type === 'folder' && ui.viewScope.path === path) || (type === 'trash' && ui.viewScope.type === 'trash')) {
           // 再次点击当前高亮文件夹/回收站胶囊回到「全部」底板视图
           ui.viewScope = { type: 'all' };
@@ -718,6 +726,7 @@
 
     return `
       <article class="note-card ${selected ? 'selected' : ''}" data-note-id="${escapeHtml(note.id)}" role="button" tabindex="0">
+        ${isPinned && !ui.batchMode ? `<span class="pin-badge" title="已置顶">${renderUiIcon('pinFill', 12)}</span>` : ''}
         <div class="note-card-head">
           <h3 class="note-card-title">${titleHtml}</h3>
           ${ui.batchMode ? `<span class="note-select-circle ${orderIdx !== -1 ? 'order-badge' : ''}">${orderIdx !== -1 ? (orderIdx + 1) : (selected ? renderUiIcon('check', 13) : '')}</span>` : ''}
@@ -725,7 +734,6 @@
         <p class="note-card-preview">${previewHtml}</p>
         <div class="note-card-meta">
           <span class="note-meta-left">
-            ${isPinned ? `<span class="pin-mark" title="已置顶">${renderUiIcon('pinFill', 12)}</span>` : ''}
             <span>${formatCardTime(timeVal)}</span>
             ${showFolder ? `<span class="folder-chip">${escapeHtml(folderLabel)}</span>` : ''}
           </span>
@@ -811,15 +819,23 @@
     // 两个文件夹并排宽度合起来等于一张笔记卡（一排 4 个小卡）。
     const subfolders = scope.type === 'all'
       ? B.getDirectSubfolders('')
-      : (scope.type === 'folder' && scope.path ? B.getDirectSubfolders(scope.path) : []);
+      : scope.type === 'private'
+        ? B.getPrivateFolders()
+        : (scope.type === 'folder' && scope.path ? B.getDirectSubfolders(scope.path) : []);
+    const showPrivateEntry = scope.type === 'all' && !ui.batchMode;
     const subLabel = $('subfoldersLabel');
     const subGrid = $('subfoldersGrid');
-    if (subfolders.length && (!ui.batchMode || ui.batchKind === 'folder')) {
-      subLabel.querySelector('span').textContent = scope.type === 'all' ? '文件夹' : '子文件夹';
+    if ((subfolders.length || showPrivateEntry) && (!ui.batchMode || ui.batchKind === 'folder')) {
+      subLabel.querySelector('span').textContent = scope.type === 'private' ? '私密文件夹' : scope.type === 'all' ? '文件夹' : '子文件夹';
       subLabel.classList.remove('hidden');
       subGrid.classList.remove('hidden');
       subGrid.classList.toggle('list-mode', settings.viewMode === 'list');
-      subGrid.innerHTML = subfolders
+      subGrid.innerHTML = (showPrivateEntry ? `
+            <button class="folder-card private-entry-card" data-private-entry="1">
+              <span class="folder-icon-badge" style="background:#7C5CFC">${renderUiIcon('lock', 16)}</span>
+              <span class="folder-card-name"><span>私密</span></span>
+              <span class="folder-card-count">${B.countPrivateNotes()}篇</span>
+            </button>` : '') + subfolders
         .map(f => {
           const meta = B.getFolderMeta(f.path);
           const count = B.countNotesInFolder(f.path, true);
@@ -829,15 +845,18 @@
             <button class="folder-card ${fsel ? 'selected' : ''}" data-folder-path="${escapeHtml(f.path)}">
               ${ui.batchMode && ui.batchKind === 'folder' ? `<span class="folder-select-circle">${fsel ? renderUiIcon('check', 11) : ''}</span>` : ''}
               <span class="folder-icon-badge" style="background:${escapeHtml(meta.color)}">${renderFolderIcon(meta.icon, 16)}</span>
-              <span class="folder-card-name">${pinned ? `<span class="pin-mark">${renderUiIcon('pinFill', 11)}</span>` : ''}<span>${escapeHtml(B.getBaseName(f.path))}</span></span>
+              ${pinned && !ui.batchMode ? `<span class="pin-badge" title="已置顶">${renderUiIcon('pinFill', 11)}</span>` : ''}
+              <span class="folder-card-name"><span>${escapeHtml(B.getBaseName(f.path))}</span></span>
               <span class="folder-card-count">${count}篇</span>
             </button>
           `;
         })
         .join('');
-      subGrid.querySelectorAll('.folder-card').forEach(el => {
+      subGrid.querySelectorAll('.folder-card[data-folder-path]').forEach(el => {
         bindFolderCardPress(el, el.getAttribute('data-folder-path'));
       });
+      const privEntry = subGrid.querySelector('[data-private-entry]');
+      if (privEntry) privEntry.addEventListener('click', enterPrivateZone);
     } else {
       subLabel.classList.add('hidden');
       subGrid.classList.add('hidden');
@@ -888,6 +907,41 @@
     $('btnNewNote').classList.toggle('hidden', scope.type === 'trash' || ui.batchMode);
     refreshViewModeBtn();
     applyHomeScales();
+    decorateDragonBalls();
+  }
+
+  // 卡片间隙随机龙珠装饰（1~7星，纯装饰不挡操作；设置可关）
+  function dragonBallSvg(stars) {
+    const pos = {1:[[50,50]],2:[[38,38],[62,62]],3:[[50,32],[34,62],[66,62]],4:[[36,36],[64,36],[36,64],[64,64]],5:[[50,50],[32,32],[68,32],[32,68],[68,68]],6:[[36,28],[64,28],[36,50],[64,50],[36,72],[64,72]],7:[[50,24],[30,42],[70,42],[50,52],[30,68],[70,68],[50,80]]}[stars] || [[50,50]];
+    const star = (x,y) => `<path transform="translate(${x} ${y}) scale(0.9)" d="M0,-7 L2,-2.2 L7,-2.2 L3,1 L4.4,6 L0,3 L-4.4,6 L-3,1 L-7,-2.2 L-2,-2.2 Z" fill="#D92323"/>`;
+    return `<svg viewBox="0 0 100 100" aria-hidden="true"><defs><radialGradient id="dbg${stars}" cx="35%" cy="30%" r="80%"><stop offset="0%" stop-color="#FFD27A"/><stop offset="55%" stop-color="#FF9E1B"/><stop offset="100%" stop-color="#E56F00"/></radialGradient></defs><circle cx="50" cy="50" r="46" fill="url(#dbg${stars})"/><ellipse cx="34" cy="28" rx="16" ry="9" fill="rgba(255,255,255,.55)" transform="rotate(-25 34 28)"/>${pos.map(p=>star(p[0],p[1])).join('')}</svg>`;
+  }
+  function decorateDragonBalls() {
+    document.querySelectorAll('.dragon-ball').forEach(el => el.remove());
+    if (B.getSettings().dragonBalls === false) return;
+    if (ui.batchMode) return;
+    [$('subfoldersGrid'), $('notesContainer')].forEach(grid => {
+      if (!grid || grid.classList.contains('hidden')) return;
+      const cards = [...grid.children].filter(el => el.classList && (el.classList.contains('folder-card') || el.classList.contains('note-card')));
+      if (cards.length < 2) return;
+      const max = Math.min(7, Math.ceil(cards.length / 3));
+      const used = new Set();
+      for (let i = 0; i < max; i++) {
+        if (Math.random() < 0.35) continue;
+        const idx = Math.floor(Math.random() * (cards.length - 1));
+        if (used.has(idx)) continue;
+        used.add(idx);
+        const c = cards[idx];
+        const ball = document.createElement('span');
+        ball.className = 'dragon-ball';
+        const size = 16 + Math.floor(Math.random() * 10);
+        ball.style.width = ball.style.height = size + 'px';
+        ball.style.left = (c.offsetLeft + c.offsetWidth - size / 2 + (Math.random() * 6 - 3)) + 'px';
+        ball.style.top = (c.offsetTop + c.offsetHeight - size / 2 + (Math.random() * 6 - 3)) + 'px';
+        ball.innerHTML = dragonBallSvg(1 + Math.floor(Math.random() * 7));
+        grid.appendChild(ball);
+      }
+    });
   }
 
   // ===== 批量编辑 / 批量分享 / 笔记合体模式 =====
@@ -933,6 +987,7 @@
   function currentSubfolders() {
     const scope = ui.viewScope;
     return scope.type === 'all' ? B.getDirectSubfolders('')
+      : scope.type === 'private' ? B.getPrivateFolders()
       : (scope.type === 'folder' && scope.path ? B.getDirectSubfolders(scope.path) : []);
   }
 
@@ -970,7 +1025,7 @@
     const show = (id, on) => { const el = $(id); if (el) { el.classList.toggle('hidden', !on); el.disabled = n === 0; } };
     show('btnBatchShare', true);
     show('btnBatchMove', true);
-    show('btnBatchPrivate', !isFolder && n >= 1);
+    show('btnBatchPrivate', n >= 1);
     show('btnBatchPin', n >= 1);
     show('btnBatchSplit', !isFolder && n === 1);
     show('btnBatchMerge', n >= 2);
@@ -986,6 +1041,8 @@
     if (isFolder && n >= 1) {
       const allPinned = [...ui.selectedFolders].every(fp => B.isFolderPinned(fp));
       $('btnBatchPin').innerHTML = `${renderUiIcon('pin', 19)}<span>${allPinned ? '取消置顶' : '置顶'}</span>`;
+      const allPriv = [...ui.selectedFolders].every(fp => B.isFolderPrivate(fp));
+      $('btnBatchPrivate').innerHTML = `${renderUiIcon(allPriv ? 'unlock' : 'lock', 19)}<span>${allPriv ? '取消私密' : '设为私密'}</span>`;
     } else if (!isFolder && n > 1) {
       $('btnBatchPin').innerHTML = `${renderUiIcon('pin', 19)}<span>置顶</span>`;
       $('btnBatchPrivate').innerHTML = `${renderUiIcon('lock', 19)}<span>设为私密</span>`;
@@ -1306,6 +1363,9 @@
           <button class="action-item" id="faPin">
             <span class="action-item-left">${renderUiIcon('pin', 18)}<span>${pinned ? '取消置顶文件夹' : '置顶文件夹'}</span></span>
           </button>
+          <button class="action-item" id="faPrivate">
+            <span class="action-item-left">${renderUiIcon(B.isFolderPrivate(folderPath) ? 'unlock' : 'lock', 18)}<span>${B.isFolderPrivate(folderPath) ? '取消私密（移回主页）' : '设为私密文件夹'}</span></span>
+          </button>
           <button class="action-item" id="faShare">
             <span class="action-item-left">${renderUiIcon('share', 18)}<span>分享文件夹内便签</span></span>
           </button>
@@ -1328,6 +1388,14 @@
       renderHome();
       renderManager();
       showToast(pinned ? '已取消置顶' : '已置顶文件夹');
+    };
+    $('faPrivate').onclick = () => {
+      const on = !B.isFolderPrivate(folderPath);
+      B.setFolderPrivate(folderPath, on);
+      closeModal();
+      if (on && ui.viewScope.type === 'folder' && (ui.viewScope.path === folderPath || ui.viewScope.path.startsWith(folderPath + '/'))) ui.viewScope = { type: 'all' };
+      renderHome(); renderManager();
+      showToast(on ? '已设为私密文件夹，在「私密」里查看' : '已取消私密，移回主页');
     };
     $('faEdit').onclick = () => {
       closeModal();
@@ -7780,7 +7848,7 @@
 
   function lockPrivateZone(silent = false) {
     ui.privateUnlocked = false;
-    if (ui.viewScope.type === 'private') {
+    if (ui.viewScope.type === 'private' || (ui.viewScope.type === 'folder' && B.isFolderPrivate(ui.viewScope.path))) {
       ui.viewScope = { type: 'all' };
       renderHome();
     }
@@ -8298,6 +8366,8 @@
     $('noteSizeVal').textContent = `${s.noteScale || 100}%`;
     applyHomeScales();
 
+    const dbBtn = $('toggleDragonBalls');
+    if (dbBtn) { dbBtn.classList.toggle('on', s.dragonBalls !== false); dbBtn.setAttribute('aria-checked', String(s.dragonBalls !== false)); }
     const bioBtn = $('toggleBiometric');
     bioBtn.classList.toggle('on', !!s.biometricEnabled);
     bioBtn.setAttribute('aria-checked', String(!!s.biometricEnabled));
@@ -8467,32 +8537,11 @@
     $('btnMgrPrivate').onclick = () => {
       const sel = getValidSelectedFolders();
       if (!sel.length) return;
-      const total = sel.reduce((sum, p) => sum + B.countNotesInFolder(p, true), 0);
-      if (!total) {
-        showToast('所选分组内暂无可移入私密区的便签');
-        return;
-      }
-      const doMove = () => {
-        openConfirmDialog({
-          title: '设为私密便签',
-          message: `将所选 ${sel.length} 个分组中的 ${total} 篇便签移入「私密便签」？`,
-          confirmText: '移入私密区',
-          onConfirm: () => {
-            const res = B.moveFoldersNotesToPrivate(sel);
-            ui.managerSelectedFolders.clear();
-            renderManager();
-            renderHome();
-            showToast(`已将 ${res.movedNotes} 篇便签移入私密区`);
-          }
-        });
-      };
-      if (ui.privateUnlocked) {
-        doMove();
-      } else if (!B.hasPattern()) {
-        openPatternModal({ mode: 'setup', onSuccess: () => { ui.privateUnlocked = true; doMove(); } });
-      } else {
-        openPatternModal({ mode: 'unlock', onSuccess: () => { ui.privateUnlocked = true; doMove(); } });
-      }
+      const allPriv = sel.every(fp => B.isFolderPrivate(fp));
+      sel.forEach(fp => B.setFolderPrivate(fp, !allPriv));
+      ui.managerSelectedFolders.clear();
+      renderManager(); renderHome();
+      showToast(allPriv ? '已取消私密，移回主页' : '已设为私密文件夹，在「私密」里查看');
     };
     $('btnMgrDelete').onclick = () => {
       const sel = getValidSelectedFolders();
@@ -8678,6 +8727,14 @@
       openNotebookModal({ editPath: paths[0] });
     };
     $('btnBatchPrivate').onclick = () => {
+      if (ui.batchKind === 'folder') {
+        const paths = topSelectedFolders(); if (!paths.length) return;
+        const allPriv = paths.every(fp => B.isFolderPrivate(fp));
+        paths.forEach(fp => B.setFolderPrivate(fp, !allPriv));
+        exitBatchMode(); renderHome(); renderManager();
+        showToast(allPriv ? '已取消私密，移回主页' : '已设为私密文件夹，在「私密」里查看');
+        return;
+      }
       const notes = selectedNotes();
       if (!notes.length) return;
       if (notes.length > 1) { notes.forEach(n => B.moveNoteToPrivate(n.id)); exitBatchMode(); renderHome(); showToast(`已将 ${notes.length} 篇移入私密便签`); return; }
@@ -9277,6 +9334,10 @@
       });
     });
     if ($('btnOpenGuide')) $('btnOpenGuide').onclick = openGuideModal;
+    if ($('toggleDragonBalls')) $('toggleDragonBalls').onclick = () => {
+      B.updateSettings({ dragonBalls: B.getSettings().dragonBalls === false });
+      updateSettingsUi(); renderHome();
+    };
     $('toggleBiometric').onclick = () => {
       const next = !B.getSettings().biometricEnabled;
       B.updateSettings({ biometricEnabled: next });
