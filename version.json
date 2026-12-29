@@ -1,19 +1,18 @@
 {
-  "version": "2.1.1",
-  "versionCode": 31,
+  "version": "2.1.2",
+  "versionCode": 32,
   "publishedAt": "2026-12-29T00:00:00.000Z",
   "forceUpdate": false,
   "notes": [
-    "合体动画静音，确认弹窗打开时悟天与特兰克斯两侧待命，确认后融合",
-    "主页菜单精简，列表/网格开关移到搜索右边，新增图文使用说明",
-    "分组标签缩小，设置可调标签/文件夹/笔记卡片大小带预览；长按大加号新建笔记本"
+    "私密改真搬入：笔记/文件夹设为私密移入主页「私密」文件夹，放入与进入都要验证",
+    "取消私密移回原位置；旧私密自动迁移"
   ],
-  "apkUrl": "https://github.com/larxgupaexvhjo4-spec/md-notes/releases/download/v2.1.1/MdNotes-v2.1.1.apk",
+  "apkUrl": "https://github.com/larxgupaexvhjo4-spec/md-notes/releases/download/v2.1.2/MdNotes-v2.1.2.apk",
   "apkUrls": [
-    "https://hk.gh-proxy.org/https://github.com/larxgupaexvhjo4-spec/md-notes/releases/download/v2.1.1/MdNotes-v2.1.1.apk",
-    "https://gh-proxy.org/https://github.com/larxgupaexvhjo4-spec/md-notes/releases/download/v2.1.1/MdNotes-v2.1.1.apk",
-    "https://gh-proxy.com/https://github.com/larxgupaexvhjo4-spec/md-notes/releases/download/v2.1.1/MdNotes-v2.1.1.apk",
-    "https://ghproxy.net/https://github.com/larxgupaexvhjo4-spec/md-notes/releases/download/v2.1.1/MdNotes-v2.1.1.apk",
-    "https://github.com/larxgupaexvhjo4-spec/md-notes/releases/download/v2.1.1/MdNotes-v2.1.1.apk"
+    "https://hk.gh-proxy.org/https://github.com/larxgupaexvhjo4-spec/md-notes/releases/download/v2.1.2/MdNotes-v2.1.2.apk",
+    "https://gh-proxy.org/https://github.com/larxgupaexvhjo4-spec/md-notes/releases/download/v2.1.2/MdNotes-v2.1.2.apk",
+    "https://gh-proxy.com/https://github.com/larxgupaexvhjo4-spec/md-notes/releases/download/v2.1.2/MdNotes-v2.1.2.apk",
+    "https://ghproxy.net/https://github.com/larxgupaexvhjo4-spec/md-notes/releases/download/v2.1.2/MdNotes-v2.1.2.apk",
+    "https://github.com/larxgupaexvhjo4-spec/md-notes/releases/download/v2.1.2/MdNotes-v2.1.2.apk"
   ]
 }

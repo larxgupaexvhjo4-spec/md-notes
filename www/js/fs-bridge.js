@@ -8,6 +8,7 @@
   const LAST_APP_VERSION_CODE_KEY = 'mdnotes_last_app_version_code_v1';
   const HISTORY_MAX_PER_NOTE = 5;
   const TRASH_TTL_MS = 30 * 24 * 60 * 60 * 1000;
+  const PRIVATE_FOLDER = '私密';
 
   const ILLEGAL_CHAR_MAP = {
     '/': '／',
@@ -712,6 +713,8 @@
     state.meta.pinnedNotes = Array.isArray(state.meta.pinnedNotes) ? state.meta.pinnedNotes : [];
     state.meta.pinnedFolders = Array.isArray(state.meta.pinnedFolders) ? state.meta.pinnedFolders : [];
     state.meta.privateFolders = Array.isArray(state.meta.privateFolders) ? state.meta.privateFolders : [];
+    state.meta.privateOrigins = state.meta.privateOrigins && typeof state.meta.privateOrigins === 'object' ? state.meta.privateOrigins : {};
+    state.meta.privateNoteOrigins = state.meta.privateNoteOrigins && typeof state.meta.privateNoteOrigins === 'object' ? state.meta.privateNoteOrigins : {};
     state.meta.folderOrder = Array.isArray(state.meta.folderOrder) ? state.meta.folderOrder : [];
     state.meta.folderMeta = state.meta.folderMeta || {};
     state.meta.trashMeta = state.meta.trashMeta || {};
@@ -740,6 +743,12 @@
       state.mockPhoneTree = global.MdData.createSeedState().mockPhoneTree;
     }
     cleanupExpiredTrash();
+    try {
+      ensurePrivateFolder();
+      // 旧版登记隐藏的私密文件夹/私密区笔记，迁移为真搬入「私密」文件夹
+      [...(state.meta.privateFolders || [])].forEach(fp => { if (state.folders.some(f => f.path === fp)) setFolderPrivate(fp, true); });
+      state.notes.filter(n => n.zone === 'private').forEach(n => moveNoteToPrivate(n.id));
+    } catch (_) {}
     return state;
   }
 
@@ -801,24 +810,46 @@
     return true;
   }
 
+  function ensurePrivateFolder() {
+    if (!state.folders.some(f => f.path === PRIVATE_FOLDER)) {
+      state.folders.push({ path: PRIVATE_FOLDER, createdAt: Date.now() });
+      state.meta.folderMeta[PRIVATE_FOLDER] = { color: '#7C5CFC', icon: 'lock' };
+      if (!state.meta.folderOrder.includes(PRIVATE_FOLDER)) state.meta.folderOrder.push(PRIVATE_FOLDER);
+      const pl = nativePlugin('LocalMdFile');
+      if (pl) pl.createDir({ relPath: PRIVATE_FOLDER }).catch(() => {});
+    }
+    return PRIVATE_FOLDER;
+  }
   function isFolderPrivate(folderPath) {
     if (!folderPath) return false;
+    if (folderPath === PRIVATE_FOLDER || folderPath.startsWith(PRIVATE_FOLDER + '/')) return true;
     return (state.meta.privateFolders || []).some(p => folderPath === p || folderPath.startsWith(p + '/'));
   }
   function isPrivateFolderRoot(folderPath) {
-    return (state.meta.privateFolders || []).includes(folderPath);
+    return getParentPath(folderPath) === PRIVATE_FOLDER;
   }
   function setFolderPrivate(folderPath, on) {
-    if (!folderPath) return false;
+    if (!folderPath || folderPath === PRIVATE_FOLDER) return false;
     state.meta.privateFolders = state.meta.privateFolders || [];
+    state.meta.privateOrigins = state.meta.privateOrigins || {};
     if (on) {
-      // 祖先已私密则无需重复登记；登记时清掉其子夹的冗余登记
-      if (!isFolderPrivate(folderPath)) {
-        state.meta.privateFolders = state.meta.privateFolders.filter(p => !p.startsWith(folderPath + '/'));
-        state.meta.privateFolders.push(folderPath);
-      }
-    } else {
-      state.meta.privateFolders = state.meta.privateFolders.filter(p => p !== folderPath);
+      if (folderPath.startsWith(PRIVATE_FOLDER + '/')) return true;
+      ensurePrivateFolder();
+      const origin = getParentPath(folderPath);
+      state.meta.privateFolders = state.meta.privateFolders.filter(p => p !== folderPath && !p.startsWith(folderPath + '/'));
+      const res = moveFolder(folderPath, PRIVATE_FOLDER);
+      if (!res.ok) return false;
+      state.meta.privateOrigins[res.path] = origin;
+      persist(); syncMetaToDisk(); return true;
+    }
+    // 取消私密：真移回原位置（原父夹不存在则回主页）
+    state.meta.privateFolders = state.meta.privateFolders.filter(p => p !== folderPath);
+    if (folderPath.startsWith(PRIVATE_FOLDER + '/')) {
+      let dest = state.meta.privateOrigins[folderPath] || '';
+      if (dest && !state.folders.some(f => f.path === dest)) dest = '';
+      delete state.meta.privateOrigins[folderPath];
+      const res = moveFolder(folderPath, dest);
+      if (!res.ok) return false;
     }
     persist(); syncMetaToDisk(); return true;
   }
@@ -827,6 +858,18 @@
   }
   function noteInPrivateFolder(note) {
     return note.zone === 'normal' && isFolderPrivate(note.folderPath || '');
+  }
+  function isNotePrivate(note) {
+    return !!note && (note.zone === 'private' || noteInPrivateFolder(note));
+  }
+  function moveNoteOutOfPrivate(noteId) {
+    const note = state.notes.find(n => n.id === noteId);
+    if (!note) return null;
+    state.meta.privateNoteOrigins = state.meta.privateNoteOrigins || {};
+    let dest = state.meta.privateNoteOrigins[noteId] || '';
+    if (dest && (isFolderPrivate(dest) || !state.folders.some(f => f.path === dest))) dest = '';
+    delete state.meta.privateNoteOrigins[noteId];
+    return moveNoteToFolder(noteId, dest);
   }
 
   function setFolderPinned(folderPath, pinned) {
@@ -873,7 +916,7 @@
 
   function getDirectSubfolders(parentPath) {
     const order = state.meta.folderOrder || [];
-    const list = state.folders.filter(f => getParentPath(f.path) === parentPath && (isFolderPrivate(parentPath) || !isFolderPrivate(f.path)));
+    const list = state.folders.filter(f => getParentPath(f.path) === parentPath && f.path !== PRIVATE_FOLDER && (isFolderPrivate(parentPath) || !isFolderPrivate(f.path)));
     list.sort((a, b) => {
       const pa = isFolderPinned(a.path) ? 1 : 0;
       const pb = isFolderPinned(b.path) ? 1 : 0;
@@ -941,7 +984,7 @@
       return sortNotes(state.notes.filter(n => n.zone === 'normal' && !noteInPrivateFolder(n)));
     }
     if (viewScope.type === 'private') {
-      return sortNotes(state.notes.filter(n => n.zone === 'private'));
+      return sortNotes(state.notes.filter(n => n.zone === 'private' || n.folderPath === PRIVATE_FOLDER));
     }
     if (viewScope.type === 'trash') {
       return [...state.notes]
@@ -1094,25 +1137,13 @@
 
   function moveNoteToPrivate(noteId) {
     const note = state.notes.find(n => n.id === noteId);
-    if (!note || note.zone === 'private') return note;
-    const oldDiskRel = getDiskRelPath(note.zone, note.folderPath, note.filename);
-    if (note.zone === 'normal') {
-      const oldRel = getRelPath(note.folderPath, note.filename);
-      state.meta.pinnedNotes = state.meta.pinnedNotes.filter(p => p !== oldRel);
+    if (!note || note.folderPath === PRIVATE_FOLDER) return note;
+    ensurePrivateFolder();
+    state.meta.privateNoteOrigins = state.meta.privateNoteOrigins || {};
+    if (note.zone === 'normal' && !isFolderPrivate(note.folderPath || '')) {
+      state.meta.privateNoteOrigins[noteId] = note.folderPath || '';
     }
-    if (note.zone === 'trash') delete state.meta.trashMeta[note.id];
-    const baseName = note.filename.replace(/\.md$/i, '') || sanitizeFileName(note.title) || makeUntitledName();
-    note.zone = 'private';
-    note.folderPath = '';
-    note.filename = resolveUniqueFileName('', 'private', baseName, note.id);
-    note.updatedAt = Date.now();
-    rememberNoteTimes(note, oldDiskRel);
-    persist();
-    const newDiskRel = getDiskRelPath('private', '', note.filename);
-    syncMoveNoteToDisk(oldDiskRel, newDiskRel);
-    syncMoveHistoryDir(oldDiskRel, newDiskRel);
-    syncMetaToDisk();
-    return note;
+    return moveNoteToFolder(noteId, PRIVATE_FOLDER);
   }
 
   function moveNoteToTrash(noteId) {
@@ -1959,6 +1990,10 @@
     saveNote,
     moveNoteToFolder,
     moveNoteToPrivate,
+    moveNoteOutOfPrivate,
+    isNotePrivate,
+    ensurePrivateFolder,
+    PRIVATE_FOLDER,
     moveNoteToTrash,
     restoreNoteFromTrash,
     deleteNotePermanently,

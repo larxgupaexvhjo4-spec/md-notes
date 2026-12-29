@@ -250,7 +250,7 @@
       ['merge', '合体与拆分', '多选两篇以上点「合并」，悟天与特兰克斯先在两侧待命，确认后融合，闪光后打开合体笔记，点屏幕动画消失。单选点「拆分」可把一篇拆成多篇。原稿默认移入最近删除。'],
       ['graph', '图表与闪卡', '底部工具栏插入柱状/饼/折线/树状等图表和闪卡，图上直接点选修改；双击或点放大图标全屏捏合缩放观看。'],
       ['layers', '双链与图谱', '正文写 [[标题]] 链接到其他笔记，文末显示反向链接；分组页可看知识图谱。'],
-      ['lock', '私密与最近删除', '设为私密的笔记进私密区，指纹/手势解锁；删除先进最近删除，保留 30 天可还原。'],
+      ['lock', '私密与最近删除', '笔记/文件夹设为私密会真移入主页「私密」文件夹，放入和进入都要指纹/手势验证；取消私密移回原位置。删除先进最近删除，保留 30 天可还原。'],
       ['share', '分享', '可转图片、.md 原文件、.docx 或纯文本分享；长按图表/表格/闪卡可单独分享成图片。'],
       ['settings', '大小与更新', '设置里可调字号、分组标签、文件夹和笔记卡片大小（带预览）；检查版本更新可直接覆盖升级，笔记在 Documents/MarkdownNotes/ 真实目录。']
     ];
@@ -1061,7 +1061,7 @@
     if (!isFolder && n === 1) {
       const note = B.getNoteById([...ui.selectedIds][0]);
       if (note) {
-        $('btnBatchPrivate').innerHTML = `${renderUiIcon(note.zone === 'private' ? 'unlock' : 'lock', 19)}<span>${note.zone === 'private' ? '移出私密' : '设为私密'}</span>`;
+        $('btnBatchPrivate').innerHTML = `${renderUiIcon(B.isNotePrivate(note) ? 'unlock' : 'lock', 19)}<span>${B.isNotePrivate(note) ? '移出私密' : '设为私密'}</span>`;
         $('btnBatchPin').innerHTML = `${renderUiIcon('pin', 19)}<span>${B.isNotePinned(note) ? '取消置顶' : '置顶'}</span>`;
       }
     }
@@ -1244,7 +1244,7 @@
             <span class="action-item-left">${renderUiIcon('folder', 18)}<span>移动到文件夹</span></span>
           </button>
           <button class="action-item" id="actPrivate">
-            <span class="action-item-left">${renderUiIcon(note.zone === 'private' ? 'unlock' : 'lock', 18)}<span>${note.zone === 'private' ? '移出私密（回默认夹）' : '设为私密便签'}</span></span>
+            <span class="action-item-left">${renderUiIcon(B.isNotePrivate(note) ? 'unlock' : 'lock', 18)}<span>${B.isNotePrivate(note) ? '移出私密（回原位置）' : '设为私密（移入私密文件夹）'}</span></span>
           </button>
           <button class="action-item danger" id="actDelete">
             <span class="action-item-left">${renderUiIcon('trash', 18)}<span>删除（移入最近删除）</span></span>
@@ -1281,14 +1281,16 @@
     };
     $('actPrivate').onclick = () => {
       closeModal();
-      if (note.zone === 'private') {
-        B.moveNoteToFolder(noteId, '');
+      if (B.isNotePrivate(note)) {
+        B.moveNoteOutOfPrivate(noteId);
         renderHome();
-        showToast('已移出私密区至默认夹');
+        showToast('已移出私密，回原位置');
       } else {
-        B.moveNoteToPrivate(noteId);
-        renderHome();
-        showToast('已移入私密便签');
+        verifyPrivateThen(() => {
+          B.moveNoteToPrivate(noteId);
+          renderHome();
+          showToast('已移入私密文件夹');
+        });
       }
     };
     $('actDelete').onclick = () => {
@@ -1391,7 +1393,7 @@
             <span class="action-item-left">${renderUiIcon('pin', 18)}<span>${pinned ? '取消置顶文件夹' : '置顶文件夹'}</span></span>
           </button>
           <button class="action-item" id="faPrivate">
-            <span class="action-item-left">${renderUiIcon(B.isFolderPrivate(folderPath) ? 'unlock' : 'lock', 18)}<span>${B.isFolderPrivate(folderPath) ? '取消私密（移回主页）' : '设为私密文件夹'}</span></span>
+            <span class="action-item-left">${renderUiIcon(B.isFolderPrivate(folderPath) ? 'unlock' : 'lock', 18)}<span>${B.isFolderPrivate(folderPath) ? '取消私密（移回原位置）' : '设为私密（移入私密文件夹）'}</span></span>
           </button>
           <button class="action-item" id="faShare">
             <span class="action-item-left">${renderUiIcon('share', 18)}<span>分享文件夹内便签</span></span>
@@ -1418,11 +1420,14 @@
     };
     $('faPrivate').onclick = () => {
       const on = !B.isFolderPrivate(folderPath);
-      B.setFolderPrivate(folderPath, on);
       closeModal();
-      if (on && ui.viewScope.type === 'folder' && (ui.viewScope.path === folderPath || ui.viewScope.path.startsWith(folderPath + '/'))) ui.viewScope = { type: 'all' };
-      renderHome(); renderManager();
-      showToast(on ? '已设为私密文件夹，在「私密」里查看' : '已取消私密，移回主页');
+      const doIt = () => {
+        B.setFolderPrivate(folderPath, on);
+        if (on && ui.viewScope.type === 'folder' && (ui.viewScope.path === folderPath || ui.viewScope.path.startsWith(folderPath + '/'))) ui.viewScope = { type: 'all' };
+        renderHome(); renderManager();
+        showToast(on ? '已移入私密文件夹' : '已取消私密，移回原位置');
+      };
+      if (on) verifyPrivateThen(doIt); else doIt();
     };
     $('faEdit').onclick = () => {
       closeModal();
@@ -7438,7 +7443,7 @@
     flushEditorSave(false);
     const note = B.getNoteById(ui.activeNote.id);
     const pinned = note ? B.isNotePinned(note) : false;
-    const isPrivate = ui.activeNote.zone === 'private';
+    const isPrivate = B.isNotePrivate(ui.activeNote);
 
     openPopover([
       {
@@ -7507,15 +7512,18 @@
             return;
           }
           if (isPrivate) {
-            const moved = B.moveNoteToFolder(note.id, '');
+            const moved = B.moveNoteOutOfPrivate(note.id);
             ui.activeNote = Object.assign({}, moved);
-            showToast('已移出私密至默认夹');
+            showToast('已移出私密，回原位置');
+            updateEditorInfoBar();
           } else {
-            const moved = B.moveNoteToPrivate(note.id);
-            ui.activeNote = Object.assign({}, moved);
-            showToast('已移入私密便签');
+            verifyPrivateThen(() => {
+              const moved = B.moveNoteToPrivate(note.id);
+              ui.activeNote = Object.assign({}, moved);
+              showToast('已移入私密文件夹');
+              updateEditorInfoBar();
+            });
           }
-          updateEditorInfoBar();
         }
       },
       {
@@ -7853,6 +7861,14 @@
         }
       };
     }
+  }
+
+  // 放入私密文件夹前验证（指纹/手势）；已解锁则直接执行
+  function verifyPrivateThen(fn) {
+    if (ui.privateUnlocked) { fn(); return; }
+    const ok = () => { ui.privateUnlocked = true; fn(); };
+    if (!B.hasPattern()) openPatternModal({ mode: 'setup', onSuccess: ok });
+    else openPatternModal({ mode: 'unlock', onSuccess: ok });
   }
 
   function enterPrivateZone() {
@@ -8565,10 +8581,13 @@
       const sel = getValidSelectedFolders();
       if (!sel.length) return;
       const allPriv = sel.every(fp => B.isFolderPrivate(fp));
-      sel.forEach(fp => B.setFolderPrivate(fp, !allPriv));
-      ui.managerSelectedFolders.clear();
-      renderManager(); renderHome();
-      showToast(allPriv ? '已取消私密，移回主页' : '已设为私密文件夹，在「私密」里查看');
+      const doIt = () => {
+        sel.forEach(fp => B.setFolderPrivate(fp, !allPriv));
+        ui.managerSelectedFolders.clear();
+        renderManager(); renderHome();
+        showToast(allPriv ? '已取消私密，移回原位置' : '已移入私密文件夹');
+      };
+      if (!allPriv) verifyPrivateThen(doIt); else doIt();
     };
     $('btnMgrDelete').onclick = () => {
       const sel = getValidSelectedFolders();
@@ -8757,20 +8776,25 @@
       if (ui.batchKind === 'folder') {
         const paths = topSelectedFolders(); if (!paths.length) return;
         const allPriv = paths.every(fp => B.isFolderPrivate(fp));
-        paths.forEach(fp => B.setFolderPrivate(fp, !allPriv));
-        exitBatchMode(); renderHome(); renderManager();
-        showToast(allPriv ? '已取消私密，移回主页' : '已设为私密文件夹，在「私密」里查看');
+        const doIt = () => {
+          paths.forEach(fp => B.setFolderPrivate(fp, !allPriv));
+          exitBatchMode(); renderHome(); renderManager();
+          showToast(allPriv ? '已取消私密，移回原位置' : '已移入私密文件夹');
+        };
+        if (!allPriv) verifyPrivateThen(doIt); else doIt();
         return;
       }
       const notes = selectedNotes();
       if (!notes.length) return;
-      if (notes.length > 1) { notes.forEach(n => B.moveNoteToPrivate(n.id)); exitBatchMode(); renderHome(); showToast(`已将 ${notes.length} 篇移入私密便签`); return; }
-      if (notes[0].zone === 'private') {
-        B.moveNoteToFolder(notes[0].id, '');
-        exitBatchMode(); renderHome(); showToast('已移出私密区至默认夹');
+      if (notes.length > 1) {
+        verifyPrivateThen(() => { notes.forEach(n => B.moveNoteToPrivate(n.id)); exitBatchMode(); renderHome(); showToast(`已将 ${notes.length} 篇移入私密文件夹`); });
+        return;
+      }
+      if (B.isNotePrivate(notes[0])) {
+        B.moveNoteOutOfPrivate(notes[0].id);
+        exitBatchMode(); renderHome(); showToast('已移出私密，回原位置');
       } else {
-        B.moveNoteToPrivate(notes[0].id);
-        exitBatchMode(); renderHome(); showToast('已移入私密便签');
+        verifyPrivateThen(() => { B.moveNoteToPrivate(notes[0].id); exitBatchMode(); renderHome(); showToast('已移入私密文件夹'); });
       }
     };
     $('btnBatchDelete').onclick = () => {
