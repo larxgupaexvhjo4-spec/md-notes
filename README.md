@@ -9,11 +9,11 @@
   - 备用（CDN 加速）：https://cdn.jsdelivr.net/gh/larxgupaexvhjo4-spec/md-notes@main/www/index.html
 - **安卓 APK 下载页（GitHub Release）**：
   - https://github.com/larxgupaexvhjo4-spec/md-notes/releases/latest
-- **国内免梯子直连下载 APK（v2.0.4）**：
-  - https://hk.gh-proxy.org/https://github.com/larxgupaexvhjo4-spec/md-notes/releases/download/v2.0.4/MdNotes-v2.0.4.apk
-  - https://gh-proxy.org/https://github.com/larxgupaexvhjo4-spec/md-notes/releases/download/v2.0.4/MdNotes-v2.0.4.apk
-  - https://gh-proxy.com/https://github.com/larxgupaexvhjo4-spec/md-notes/releases/download/v2.0.4/MdNotes-v2.0.4.apk
-  - https://ghproxy.net/https://github.com/larxgupaexvhjo4-spec/md-notes/releases/download/v2.0.4/MdNotes-v2.0.4.apk
+- **国内免梯子直连下载 APK（v2.0.5）**：
+  - https://hk.gh-proxy.org/https://github.com/larxgupaexvhjo4-spec/md-notes/releases/download/v2.0.5/MdNotes-v2.0.5.apk
+  - https://gh-proxy.org/https://github.com/larxgupaexvhjo4-spec/md-notes/releases/download/v2.0.5/MdNotes-v2.0.5.apk
+  - https://gh-proxy.com/https://github.com/larxgupaexvhjo4-spec/md-notes/releases/download/v2.0.5/MdNotes-v2.0.5.apk
+  - https://ghproxy.net/https://github.com/larxgupaexvhjo4-spec/md-notes/releases/download/v2.0.5/MdNotes-v2.0.5.apk
 
 ## 核心特性
 
@@ -33,7 +33,7 @@
 - **长按不选字（v1.16.0）**：全应用渲染内容（图表/树节点/标题/列表/表格/卡片/菜单/弹窗等）长按不再选字、不弹系统复制菜单；只有正在打字的输入框可长按选字复制；长按拖动排序与图上点选编辑不受影响。
 - **无框输入+图表全屏（v1.17.0）**：点段落/空白原地直接打字，无卡片框无按钮；树状图不重叠（节点多自动大纲式）；七种图表/表格/闪卡点放大图标或双击全屏，双手捏合缩放平移。
 - **OPPO式分割线（v2.0.0）**：分割线通栏细线紧挨文字只占一行（实线/双线/虚线/手绘波浪）。
-- **长按多选+主页改版（v2.0.4）**：长按笔记/文件夹进入多选（顶部取消/全选/已选择N项，底部功能排随数量变化）；长按图表/表格/闪卡/分割线选中该块，底部可分享/上移/下移/删除；主页上方小文件夹卡（一排 4 个，两个合起来等于一张笔记卡宽），下方只列未归档笔记并按修改时间排序，文件夹内笔记只在文件夹内看。
+- **长按多选+主页改版（v2.0.5）**：长按笔记/文件夹进入多选（顶部取消/全选/已选择N项，底部功能排随数量变化）；长按图表/表格/闪卡/分割线选中该块，底部可分享/上移/下移/删除；主页上方小文件夹卡（一排 4 个，两个合起来等于一张笔记卡宽），下方只列未归档笔记并按修改时间排序，文件夹内笔记只在文件夹内看。
 - **手势与更新**：屏幕左右边缘侧滑返回上一步（带暖黄指示条）；固定签名 Release APK，后续覆盖升级不丢本地数据，应用内多镜像免翻墙自动检测更新。
 
 ## 目录结构

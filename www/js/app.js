@@ -9598,12 +9598,87 @@
     </g></svg>`;
   }
 
+
+  // v2.0.5 融合音效（WebAudio现场合成）+ 中文TTS喊「融——合！」
+  function playFusionSounds() {
+    let ctx = null, master = null, timers = [], stopped = false;
+    const later = (ms, fn) => timers.push(setTimeout(() => { if (!stopped) { try { fn(); } catch (_) {} } }, ms));
+    try {
+      const AC = window.AudioContext || window.webkitAudioContext;
+      if (AC) {
+        ctx = new AC();
+        if (ctx.state === 'suspended') ctx.resume().catch(() => {});
+        master = ctx.createGain(); master.gain.value = 0.32; master.connect(ctx.destination);
+      }
+    } catch (_) { ctx = null; }
+    const tone = (freq, dur, type = 'sine', vol = 0.5, slideTo = null, delay = 0) => {
+      if (!ctx) return;
+      const t0 = ctx.currentTime + delay;
+      const o = ctx.createOscillator(), g = ctx.createGain();
+      o.type = type; o.frequency.setValueAtTime(freq, t0);
+      if (slideTo) o.frequency.exponentialRampToValueAtTime(Math.max(30, slideTo), t0 + dur);
+      g.gain.setValueAtTime(0, t0);
+      g.gain.linearRampToValueAtTime(vol, t0 + 0.015);
+      g.gain.exponentialRampToValueAtTime(0.001, t0 + dur);
+      o.connect(g); g.connect(master); o.start(t0); o.stop(t0 + dur + 0.05);
+    };
+    const noise = (dur, vol = 0.4, freq = 800, delay = 0, q = 0.8) => {
+      if (!ctx) return;
+      const t0 = ctx.currentTime + delay;
+      const len = Math.max(1, Math.floor(ctx.sampleRate * dur));
+      const buf = ctx.createBuffer(1, len, ctx.sampleRate);
+      const d = buf.getChannelData(0);
+      for (let i = 0; i < len; i++) d[i] = Math.random() * 2 - 1;
+      const src = ctx.createBufferSource(); src.buffer = buf;
+      const f = ctx.createBiquadFilter(); f.type = 'bandpass'; f.frequency.value = freq; f.Q.value = q;
+      const g = ctx.createGain();
+      g.gain.setValueAtTime(0, t0);
+      g.gain.linearRampToValueAtTime(vol, t0 + dur * 0.3);
+      g.gain.exponentialRampToValueAtTime(0.001, t0 + dur);
+      src.connect(f); f.connect(g); g.connect(master); src.start(t0);
+    };
+    // 跑入风声+脚步
+    noise(0.55, 0.25, 500, 0, 0.6);
+    [0, 130, 260, 390].forEach(ms => later(ms, () => tone(90, 0.09, 'sine', 0.55, 45)));
+    // 舞步节拍
+    [550, 720, 890, 1060].forEach((ms, i) => later(ms, () => { tone(i % 2 ? 220 : 175, 0.12, 'triangle', 0.5); noise(0.06, 0.18, 1800); }));
+    // 手指相碰叮
+    later(1250, () => { tone(1568, 0.55, 'sine', 0.6); tone(2093, 0.45, 'sine', 0.35); });
+    // 闪光爆发
+    later(1300, () => { noise(0.7, 0.65, 1200, 0, 0.5); tone(160, 0.7, 'sawtooth', 0.28, 880); });
+    // 悟天克斯登场气浪
+    later(1450, () => { noise(0.9, 0.4, 650, 0, 0.7); tone(392, 0.5, 'triangle', 0.4); tone(523, 0.5, 'triangle', 0.4, null, 0.14); tone(784, 0.65, 'triangle', 0.45, null, 0.28); });
+    // 消失
+    later(2280, () => { noise(0.25, 0.25, 2000); tone(880, 0.25, 'sine', 0.3, 220); });
+    // 中文TTS：融——（拉长）合！
+    try {
+      if (window.speechSynthesis) {
+        const speak = (text, rate, pitch) => {
+          const u = new SpeechSynthesisUtterance(text);
+          u.lang = 'zh-CN'; u.rate = rate; u.pitch = pitch; u.volume = 0.9;
+          const v = (speechSynthesis.getVoices() || []).find(x => /^zh/i.test(x.lang));
+          if (v) u.voice = v;
+          speechSynthesis.speak(u);
+        };
+        later(760, () => speak('融——', 0.55, 1.35));
+        later(1230, () => speak('合！', 0.85, 1.45));
+      }
+    } catch (_) {}
+    return () => {
+      stopped = true;
+      timers.forEach(clearTimeout);
+      try { if (window.speechSynthesis) speechSynthesis.cancel(); } catch (_) {}
+      try { if (master) master.gain.value = 0; if (ctx) ctx.close(); } catch (_) {}
+    };
+  }
+
   let fusionPlaying = false;
   function playFusionAnimation(onDone) {
     if (fusionPlaying) return;
     if (window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches) { onDone(); return; }
     fusionPlaying = true;
     let finished = false;
+    const stopSounds = playFusionSounds();
     const overlay = document.createElement('div');
     overlay.className = 'fusion-overlay';
     overlay.setAttribute('aria-hidden', 'true');
@@ -9612,12 +9687,13 @@
       <div class="fusion-char fusion-trunks">${fusionCharSvg('trunks')}</div>
       <div class="fusion-flash"></div>
       <div class="fusion-char fusion-gotenks"><div class="fusion-aura"></div>${fusionCharSvg('gotenks')}</div>
-      <div class="fusion-word">融合！</div>`;
+      <div class="fusion-word">融——合！</div>`;
     document.body.appendChild(overlay);
     const finish = () => {
       if (finished) return;
       finished = true;
       clearTimeout(timer);
+      try { stopSounds(); } catch (_) {}
       overlay.remove();
       fusionPlaying = false;
       onDone();
