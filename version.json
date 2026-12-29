@@ -1,5 +1,5 @@
 {
-  "version": "2.0.8",
+  "version": "2.0.9",
   "versionCode": 28,
   "publishedAt": "2026-12-29T00:00:00.000Z",
   "forceUpdate": false,
@@ -7,12 +7,12 @@
     "笔记合体动画换成动画片原片：悟天与特兰克斯融合舞步，悟天克斯登场后自动打开合体笔记",
     "全程音效与中文喊「融——合！」，点屏幕可跳过"
   ],
-  "apkUrl": "https://github.com/larxgupaexvhjo4-spec/md-notes/releases/download/v2.0.8/MdNotes-v2.0.8.apk",
+  "apkUrl": "https://github.com/larxgupaexvhjo4-spec/md-notes/releases/download/v2.0.9/MdNotes-v2.0.9.apk",
   "apkUrls": [
-    "https://hk.gh-proxy.org/https://github.com/larxgupaexvhjo4-spec/md-notes/releases/download/v2.0.8/MdNotes-v2.0.8.apk",
-    "https://gh-proxy.org/https://github.com/larxgupaexvhjo4-spec/md-notes/releases/download/v2.0.8/MdNotes-v2.0.8.apk",
-    "https://gh-proxy.com/https://github.com/larxgupaexvhjo4-spec/md-notes/releases/download/v2.0.8/MdNotes-v2.0.8.apk",
-    "https://ghproxy.net/https://github.com/larxgupaexvhjo4-spec/md-notes/releases/download/v2.0.8/MdNotes-v2.0.8.apk",
-    "https://github.com/larxgupaexvhjo4-spec/md-notes/releases/download/v2.0.8/MdNotes-v2.0.8.apk"
+    "https://hk.gh-proxy.org/https://github.com/larxgupaexvhjo4-spec/md-notes/releases/download/v2.0.9/MdNotes-v2.0.9.apk",
+    "https://gh-proxy.org/https://github.com/larxgupaexvhjo4-spec/md-notes/releases/download/v2.0.9/MdNotes-v2.0.9.apk",
+    "https://gh-proxy.com/https://github.com/larxgupaexvhjo4-spec/md-notes/releases/download/v2.0.9/MdNotes-v2.0.9.apk",
+    "https://ghproxy.net/https://github.com/larxgupaexvhjo4-spec/md-notes/releases/download/v2.0.9/MdNotes-v2.0.9.apk",
+    "https://github.com/larxgupaexvhjo4-spec/md-notes/releases/download/v2.0.9/MdNotes-v2.0.9.apk"
   ]
 }

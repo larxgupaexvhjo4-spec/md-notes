@@ -598,6 +598,7 @@
     const i = units.findIndex(u => u.segIdx === ui.blockActionIdx);
     $('btnBlockUp').disabled = i <= 0;
     $('btnBlockDown').disabled = i < 0 || i >= units.length - 1;
+    layoutActionBar(bar);
   }
 
   function buildSearchSnippet(content, query) {
@@ -878,6 +879,21 @@
       : (scope.type === 'folder' && scope.path ? B.getDirectSubfolders(scope.path) : []);
   }
 
+
+  // 底部功能排自适应分行：单行最多4个；5个2+3、6个3+3、7个3+4、8个4+4，不横滑
+  function layoutActionBar(bar) {
+    if (!bar) return;
+    const btns = [...bar.querySelectorAll('.batch-btn')].filter(b => !b.classList.contains('hidden'));
+    const n = btns.length;
+    const rows = n <= 4 ? [n] : n === 5 ? [2, 3] : n === 6 ? [3, 3] : n === 7 ? [3, 4] : [4, n - 4];
+    let i = 0;
+    rows.forEach(count => {
+      for (let k = 0; k < count && i < n; k++, i++) {
+        btns[i].style.flex = `0 0 calc(${100 / count}% - 6px)`;
+      }
+    });
+  }
+
   function updateBatchUi() {
     const isFolder = ui.batchKind === 'folder';
     const n = isFolder ? ui.selectedFolders.size : ui.selectedIds.size;
@@ -900,7 +916,7 @@
     show('btnBatchPrivate', !isFolder && n >= 1);
     show('btnBatchPin', n >= 1);
     show('btnBatchSplit', !isFolder && n === 1);
-    show('btnBatchMerge', n >= 1);
+    show('btnBatchMerge', n >= 2);
     show('btnBatchRename', isFolder && n === 1);
     show('btnBatchDelete', true);
     if (!isFolder && n === 1) {
@@ -920,6 +936,7 @@
     $('btnBatchDone').classList.toggle('hidden', ui.batchPurpose === 'edit');
     const total = isFolder ? currentSubfolders().length : visibleNotesForScope(ui.viewScope).length;
     $('btnBatchSelectAll').textContent = total && n === total ? '全不选' : '全选';
+    layoutActionBar($('batchBar'));
   }
 
   // ===== 顶部 ⋮ 弹出菜单 =====
@@ -1298,7 +1315,7 @@
   function openFolderPicker({ title = '选择文件夹', selectedPath = '', excludeSubtree = null, excludeSubtrees = null, allowCreate = true, onPick }) {
     const tree = flattenFoldersTree('', 0, excludeSubtrees || excludeSubtree);
     const rows = [
-      `<button class="action-item" data-pick-path="">
+      `<button class="action-item picker-row" data-pick-path="">
         <span class="action-item-left">
           <span class="folder-icon-badge" style="width:28px;height:28px;border-radius:9px;background:#8E8E93">${renderFolderIcon('notebook', 15)}</span>
           <span>默认（根目录）</span>
@@ -1311,7 +1328,7 @@
       const meta = B.getFolderMeta(node.path);
       const isSel = selectedPath === node.path;
       rows.push(
-        `<button class="action-item" data-pick-path="${escapeHtml(node.path)}" style="padding-left:${15 + node.depth * 20}px">
+        `<button class="action-item picker-row" data-pick-path="${escapeHtml(node.path)}" style="padding-left:${15 + Math.min(node.depth,4) * 18}px">
           <span class="action-item-left">
             <span class="folder-icon-badge" style="width:28px;height:28px;border-radius:9px;background:${escapeHtml(meta.color)}">${renderFolderIcon(meta.icon, 15)}</span>
             <span>${escapeHtml(node.name)}</span>
@@ -1328,7 +1345,8 @@
           <h3 class="sheet-title">${escapeHtml(title)}</h3>
           <button class="pill-action-btn" id="fpClose">取消</button>
         </div>
-        <div class="action-list" style="max-height:52vh;overflow-y:auto">${allowCreate ? `<button class="action-item" id="fpNewFolder"><span class="action-item-left"><span class="folder-icon-badge" style="width:28px;height:28px;border-radius:9px;background:var(--accent);color:#1A1200">${renderUiIcon('plus', 15)}</span><span>新建文件夹</span></span></button>` : ''}${rows.join('')}</div>
+        ${allowCreate ? `<button class="picker-new-folder" id="fpNewFolder"><span class="folder-icon-badge" style="width:28px;height:28px;border-radius:9px;background:var(--accent);color:#1A1200">${renderUiIcon('plus', 15)}</span><span>新建文件夹</span></button>` : ''}
+        <div class="action-list picker-list">${rows.join('')}</div>
       </div>`
     );
 
@@ -7075,7 +7093,7 @@
             <span class="tree-chevron">${renderUiIcon('chevronRight', 15)}</span>
           </button>
           <button class="action-item" id="shAsMd">
-            <span class="action-item-left">${renderUiIcon('fileText', 18)}<span>${isMulti ? `作为 ${notes.length} 个 .md 文件分享` : `分享 .md 原文件（${escapeHtml(notes[0].filename || '便签.md')}）`}</span></span>
+            <span class="action-item-left">${renderUiIcon('fileText', 18)}<span class="action-item-text"><span>${isMulti ? `作为 ${notes.length} 个 .md 文件分享` : '分享 .md 原文件'}</span>${isMulti ? '' : `<span class="action-item-sub">${escapeHtml(notes[0].filename || '便签.md')}</span>`}</span></span>
             <span class="tree-chevron">${renderUiIcon('chevronRight', 15)}</span>
           </button>
           <button class="action-item" id="shAsDocx">
