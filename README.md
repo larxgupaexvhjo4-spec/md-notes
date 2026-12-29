@@ -9,11 +9,11 @@
   - 备用（CDN 加速）：https://cdn.jsdelivr.net/gh/larxgupaexvhjo4-spec/md-notes@main/www/index.html
 - **安卓 APK 下载页（GitHub Release）**：
   - https://github.com/larxgupaexvhjo4-spec/md-notes/releases/latest
-- **国内免梯子直连下载 APK（v1.17.0）**：
-  - https://hk.gh-proxy.org/https://github.com/larxgupaexvhjo4-spec/md-notes/releases/download/v1.17.0/MdNotes-v1.17.0.apk
-  - https://gh-proxy.org/https://github.com/larxgupaexvhjo4-spec/md-notes/releases/download/v1.17.0/MdNotes-v1.17.0.apk
-  - https://gh-proxy.com/https://github.com/larxgupaexvhjo4-spec/md-notes/releases/download/v1.17.0/MdNotes-v1.17.0.apk
-  - https://ghproxy.net/https://github.com/larxgupaexvhjo4-spec/md-notes/releases/download/v1.17.0/MdNotes-v1.17.0.apk
+- **国内免梯子直连下载 APK（v1.18.0）**：
+  - https://hk.gh-proxy.org/https://github.com/larxgupaexvhjo4-spec/md-notes/releases/download/v1.18.0/MdNotes-v1.18.0.apk
+  - https://gh-proxy.org/https://github.com/larxgupaexvhjo4-spec/md-notes/releases/download/v1.18.0/MdNotes-v1.18.0.apk
+  - https://gh-proxy.com/https://github.com/larxgupaexvhjo4-spec/md-notes/releases/download/v1.18.0/MdNotes-v1.18.0.apk
+  - https://ghproxy.net/https://github.com/larxgupaexvhjo4-spec/md-notes/releases/download/v1.18.0/MdNotes-v1.18.0.apk
 
 ## 核心特性
 
@@ -32,6 +32,7 @@
 - **编辑体验优化（v1.15.0）**：输入标题/文字块不再有黄色边框，编辑状态只以柔和底色提示；去掉「添加段落」按钮，点按图表或最后一块下方的空白（及块间空隙）直接开始输入新段落；图表/表格/闪卡/分割线长按拖动排序（浮起阴影+插入指示线，松手保存可撤销），文字块长按无动作。
 - **长按不选字（v1.16.0）**：全应用渲染内容（图表/树节点/标题/列表/表格/卡片/菜单/弹窗等）长按不再选字、不弹系统复制菜单；只有正在打字的输入框可长按选字复制；长按拖动排序与图上点选编辑不受影响。
 - **无框输入+图表全屏（v1.17.0）**：点段落/空白原地直接打字，无卡片框无按钮；树状图不重叠（节点多自动大纲式）；七种图表/表格/闪卡点放大图标或双击全屏，双手捏合缩放平移。
+- **OPPO式分割线+长按拖拽（v1.18.0）**：分割线改通栏细线只占一行（实线/双线/虚线/手绘波浪）；首页长按笔记卡片拖到底部可分享/移动/删除，长按不动仍出操作菜单。
 - **手势与更新**：屏幕左右边缘侧滑返回上一步（带暖黄指示条）；固定签名 Release APK，后续覆盖升级不丢本地数据，应用内多镜像免翻墙自动检测更新。
 
 ## 目录结构

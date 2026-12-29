@@ -1961,6 +1961,71 @@ input[type="range"] {
 .toast.show {
   opacity: 1;
 }
+.toast.has-action {
+  pointer-events: auto;
+  display: flex;
+  align-items: center;
+  gap: 14px;
+}
+.toast-undo-btn {
+  color: var(--accent);
+  font-size: 13px;
+  font-weight: 700;
+  padding: 2px 4px;
+  flex-shrink: 0;
+}
+
+/* v1.18.0 长按笔记卡片拖到底部操作 */
+.note-drag-ghost {
+  position: fixed;
+  z-index: 90;
+  pointer-events: none;
+  opacity: 0.92;
+  box-shadow: 0 14px 34px rgba(0, 0, 0, 0.45);
+  border-color: var(--accent) !important;
+  margin: 0;
+}
+.note-card.drag-source-dim { opacity: 0.35; }
+.note-drag-bar {
+  position: fixed;
+  left: 12px;
+  right: 12px;
+  bottom: calc(14px + var(--safe-bottom));
+  z-index: 91;
+  display: flex;
+  gap: 10px;
+  transform: translateY(130%);
+  opacity: 0;
+  transition: transform 0.18s ease, opacity 0.18s ease;
+  pointer-events: none;
+}
+.note-drag-bar.show { transform: translateY(0); opacity: 1; }
+.note-drag-zone {
+  flex: 1;
+  min-height: 64px;
+  border-radius: 18px;
+  background: var(--surface-elev);
+  border: 1px solid var(--border);
+  color: var(--text-primary);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  font-size: 13px;
+  font-weight: 600;
+  transition: background 0.12s ease, border-color 0.12s ease, transform 0.12s ease;
+}
+.note-drag-zone.active {
+  background: var(--accent-soft);
+  border-color: var(--accent);
+  transform: scale(1.04);
+}
+.note-drag-zone.danger.active {
+  background: rgba(255, 77, 94, 0.16);
+  border-color: var(--danger);
+  color: var(--danger);
+}
 
 .dialog-card {
   width: 100%;
@@ -2497,81 +2562,50 @@ input[type="range"] {
   color: var(--text-body);
 }
 
-/* v1.10.0 分割线优化：全宽渐隐线 + 中心暖黄菱形饰点，上下留白充足 */
+/* v1.18.0 OPPO式分割线：通栏细线、无渐隐无饰点、总高一行（20px + 上下各4px） */
 .editor-preview .md-hr {
   position: relative;
   width: 100%;
-  height: 30px;
-  margin: 16px 0;
+  height: 20px;
+  margin: 4px 0;
   cursor: pointer;
 }
-.editor-preview .md-hr::before,
+.editor-preview .md-hr::before {
+  content: '';
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 50%;
+  height: 1px;
+  transform: translateY(-50%);
+  background: var(--text-muted);
+}
+/* 透明扩热区：上下各扩10px方便点选，不占布局高度 */
 .editor-preview .md-hr::after {
   content: '';
   position: absolute;
-  top: 50%;
-  width: calc(50% - 16px);
-  height: 2px;
-  transform: translateY(-50%);
-  border-radius: 2px;
-}
-.editor-preview .md-hr::before {
   left: 0;
-  background: linear-gradient(90deg, transparent, var(--text-muted) 55%, rgba(245, 166, 35, 0.75));
-}
-.editor-preview .md-hr::after {
   right: 0;
-  background: linear-gradient(90deg, rgba(245, 166, 35, 0.75), var(--text-muted) 45%, transparent);
+  top: -10px;
+  bottom: -10px;
 }
 .editor-preview .md-hr-dashed::before {
-  background: repeating-linear-gradient(90deg, var(--text-muted) 0 7px, transparent 7px 13px);
-  -webkit-mask-image: linear-gradient(90deg, transparent, #000 30%);
-  mask-image: linear-gradient(90deg, transparent, #000 30%);
-}
-.editor-preview .md-hr-dashed::after {
-  background: repeating-linear-gradient(90deg, var(--text-muted) 0 7px, transparent 7px 13px);
-  -webkit-mask-image: linear-gradient(90deg, #000 70%, transparent);
-  mask-image: linear-gradient(90deg, #000 70%, transparent);
-}
-.editor-preview .md-hr-double::before,
-.editor-preview .md-hr-double::after {
-  height: 6px;
-  background: linear-gradient(180deg, var(--text-muted) 0 1.5px, transparent 1.5px 4.5px, var(--text-muted) 4.5px 6px);
+  background: repeating-linear-gradient(90deg, var(--text-muted) 0 6px, transparent 6px 11px);
 }
 .editor-preview .md-hr-double::before {
-  -webkit-mask-image: linear-gradient(90deg, transparent, #000 35%);
-  mask-image: linear-gradient(90deg, transparent, #000 35%);
-}
-.editor-preview .md-hr-double::after {
-  -webkit-mask-image: linear-gradient(90deg, #000 65%, transparent);
-  mask-image: linear-gradient(90deg, #000 65%, transparent);
-}
-.editor-preview .md-hr-wavy::before,
-.editor-preview .md-hr-wavy::after {
-  height: 10px;
-  background-repeat: repeat-x;
-  background-position: center;
-  background-size: 18px 10px;
-  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='18' height='10' viewBox='0 0 18 10'%3E%3Cpath d='M0 5 Q 4.5 0 9 5 T 18 5' fill='none' stroke='%23F5A623' stroke-width='1.6'/%3E%3C/svg%3E");
+  height: 5px;
+  background: linear-gradient(180deg, var(--text-muted) 0 1px, transparent 1px 4px, var(--text-muted) 4px 5px);
 }
 .editor-preview .md-hr-wavy::before {
-  -webkit-mask-image: linear-gradient(90deg, transparent, #000 30%);
-  mask-image: linear-gradient(90deg, transparent, #000 30%);
+  height: 10px;
+  background-color: transparent;
+  background-repeat: no-repeat;
+  background-position: center;
+  background-size: 100% 10px;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='360' height='10' viewBox='0 0 360 10' preserveAspectRatio='none'%3E%3Cpath d='M0 5.5 L96 5.5 Q108 5.5 114 2.5 Q120 0.5 128 4 Q136 7 148 5.5 L360 5.5' fill='none' stroke='%237A7A80' stroke-width='1.2' vector-effect='non-scaling-stroke'/%3E%3C/svg%3E");
 }
-.editor-preview .md-hr-wavy::after {
-  -webkit-mask-image: linear-gradient(90deg, #000 70%, transparent);
-  mask-image: linear-gradient(90deg, #000 70%, transparent);
-}
-.editor-preview .md-hr-ornament {
-  position: absolute;
-  left: 50%;
-  top: 50%;
-  width: 8px;
-  height: 8px;
-  transform: translate(-50%, -50%) rotate(45deg);
-  background: linear-gradient(135deg, #FFC65C, #F08A00);
-  border-radius: 2px;
-  box-shadow: 0 0 0 4px var(--bg), 0 0 10px rgba(245, 166, 35, 0.55);
+html[data-theme="light"] .editor-preview .md-hr-wavy::before {
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='360' height='10' viewBox='0 0 360 10' preserveAspectRatio='none'%3E%3Cpath d='M0 5.5 L96 5.5 Q108 5.5 114 2.5 Q120 0.5 128 4 Q136 7 148 5.5 L360 5.5' fill='none' stroke='%238E8E93' stroke-width='1.2' vector-effect='non-scaling-stroke'/%3E%3C/svg%3E");
 }
 
 .editor-preview ul.md-list,
@@ -2863,30 +2897,23 @@ input[type="range"] {
 
 .hr-style-preview i { height: 12px; }
 .hr-style-preview.solid i {
-  background:
-    radial-gradient(circle at 50% 50%, #F5A623 0 3.5px, transparent 4.5px),
-    linear-gradient(90deg, transparent, var(--text-muted) 30%, rgba(245,166,35,.8) 50%, var(--text-muted) 70%, transparent) center / 100% 2px no-repeat;
+  background: linear-gradient(90deg, var(--text-muted), var(--text-muted)) center / 100% 1px no-repeat;
 }
 .hr-style-preview.dashed i {
-  background:
-    radial-gradient(circle at 50% 50%, #F5A623 0 3.5px, transparent 4.5px),
-    repeating-linear-gradient(90deg, var(--text-muted) 0 7px, transparent 7px 13px) center / 100% 2px no-repeat;
+  background: repeating-linear-gradient(90deg, var(--text-muted) 0 6px, transparent 6px 11px) center / 100% 1px no-repeat;
 }
 .hr-style-preview.double i {
-  background:
-    radial-gradient(circle at 50% 50%, #F5A623 0 3.5px, transparent 4.5px),
-    linear-gradient(180deg, transparent 2px, var(--text-muted) 2px 3.5px, transparent 3.5px 8.5px, var(--text-muted) 8.5px 10px, transparent 10px);
+  background: linear-gradient(180deg, transparent 3px, var(--text-muted) 3px 4px, transparent 4px 7px, var(--text-muted) 7px 8px, transparent 8px);
 }
 .hr-style-preview.wavy i {
   height: 10px;
-  background-repeat: repeat-x;
+  background-repeat: no-repeat;
   background-position: center;
-  background-size: 18px 10px;
-  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='18' height='10' viewBox='0 0 18 10'%3E%3Cpath d='M0 5 Q 4.5 0 9 5 T 18 5' fill='none' stroke='%23F5A623' stroke-width='1.6'/%3E%3C/svg%3E");
+  background-size: 100% 10px;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='360' height='10' viewBox='0 0 360 10' preserveAspectRatio='none'%3E%3Cpath d='M0 5.5 L96 5.5 Q108 5.5 114 2.5 Q120 0.5 128 4 Q136 7 148 5.5 L360 5.5' fill='none' stroke='%237A7A80' stroke-width='1.2' vector-effect='non-scaling-stroke'/%3E%3C/svg%3E");
 }
-
 html[data-theme="light"] .hr-style-preview.wavy i {
-  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='18' height='10' viewBox='0 0 18 10'%3E%3Cpath d='M0 5 Q 4.5 0 9 5 T 18 5' fill='none' stroke='%231C1C1E' stroke-width='1.4'/%3E%3C/svg%3E");
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='360' height='10' viewBox='0 0 360 10' preserveAspectRatio='none'%3E%3Cpath d='M0 5.5 L96 5.5 Q108 5.5 114 2.5 Q120 0.5 128 4 Q136 7 148 5.5 L360 5.5' fill='none' stroke='%238E8E93' stroke-width='1.2' vector-effect='non-scaling-stroke'/%3E%3C/svg%3E");
 }
 
 /* ===== v1.8.0 整夹移入与常驻导入目录 ===== */

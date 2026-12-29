@@ -92,9 +92,24 @@
   function showToast(msg, duration = 2000) {
     const el = $('toast');
     el.textContent = msg;
+    el.classList.remove('has-action');
     el.classList.add('show');
     clearTimeout(ui.toastTimer);
     ui.toastTimer = setTimeout(() => el.classList.remove('show'), duration);
+  }
+
+  function showUndoToast(msg, onUndo, duration = 4000) {
+    const el = $('toast');
+    el.innerHTML = `<span>${escapeHtml(msg)}</span><button type="button" class="toast-undo-btn" id="toastUndoBtn">撤销</button>`;
+    el.classList.add('show', 'has-action');
+    clearTimeout(ui.toastTimer);
+    ui.toastTimer = setTimeout(() => el.classList.remove('show', 'has-action'), duration);
+    const btn = $('toastUndoBtn');
+    if (btn) btn.onclick = () => {
+      clearTimeout(ui.toastTimer);
+      el.classList.remove('show', 'has-action');
+      onUndo();
+    };
   }
 
   function formatShortDate(ts) {
@@ -359,6 +374,147 @@
     });
   }
 
+
+  // v1.18.0 首页笔记卡片：长按不动松手出操作菜单；长按后拖动，底部出现分享/移动/删除三区
+  let noteDragBarEl = null;
+  function ensureNoteDragBar() {
+    if (noteDragBarEl) return noteDragBarEl;
+    const bar = document.createElement('div');
+    bar.className = 'note-drag-bar';
+    bar.innerHTML = `
+      <div class="note-drag-zone" data-drag-act="share">${renderUiIcon('share', 22)}<span>分享</span></div>
+      <div class="note-drag-zone" data-drag-act="move">${renderUiIcon('folder', 22)}<span>移动</span></div>
+      <div class="note-drag-zone danger" data-drag-act="delete">${renderUiIcon('trash', 22)}<span>删除</span></div>`;
+    document.body.appendChild(bar);
+    noteDragBarEl = bar;
+    return bar;
+  }
+
+  function bindNoteCardPress(card, noteId, scope) {
+    let press = null;
+    const suppressClick = () => { card.dataset.suppressClick = String(Date.now()); };
+
+    const cleanup = () => {
+      if (!press) return;
+      clearTimeout(press.timer);
+      if (press.ghost) press.ghost.remove();
+      card.classList.remove('drag-source-dim');
+      if (noteDragBarEl) {
+        noteDragBarEl.classList.remove('show');
+        noteDragBarEl.querySelectorAll('.note-drag-zone.active').forEach(z => z.classList.remove('active'));
+      }
+      document.removeEventListener('touchmove', blockTouchScroll, { passive: false });
+      press = null;
+    };
+    const blockTouchScroll = e => { if (press && press.dragging) e.preventDefault(); };
+
+    const zoneAt = (x, y) => {
+      if (!noteDragBarEl) return null;
+      for (const z of noteDragBarEl.querySelectorAll('.note-drag-zone')) {
+        const r = z.getBoundingClientRect();
+        if (x >= r.left && x <= r.right && y >= r.top - 14 && y <= r.bottom + 14) return z;
+      }
+      return null;
+    };
+
+    card.addEventListener('pointerdown', e => {
+      if (e.button !== undefined && e.button !== 0) return;
+      const dragEnabled = !ui.batchMode && scope.type !== 'trash';
+      press = {
+        startX: e.clientX, startY: e.clientY, pointerId: e.pointerId,
+        longFired: false, dragging: false, ghost: null, dragEnabled,
+        edgeStart: e.clientX < 24 || e.clientX > window.innerWidth - 24,
+        timer: setTimeout(() => {
+          if (!press) return;
+          press.longFired = true;
+          if (navigator.vibrate) try { navigator.vibrate(18); } catch (_) {}
+          if (press.dragEnabled && !press.edgeStart) {
+            ensureNoteDragBar().classList.add('show');
+            try { card.setPointerCapture(press.pointerId); } catch (_) {}
+            document.addEventListener('touchmove', blockTouchScroll, { passive: false });
+          }
+        }, 480)
+      };
+    });
+
+    card.addEventListener('pointermove', e => {
+      if (!press) return;
+      const dx = e.clientX - press.startX;
+      const dy = e.clientY - press.startY;
+      if (!press.longFired) {
+        if (Math.hypot(dx, dy) > 10) cleanup(); // 滚动/侧滑优先，取消长按
+        return;
+      }
+      if (!press.dragEnabled || press.edgeStart) return;
+      if (!press.dragging) {
+        if (Math.hypot(dx, dy) < 12) return;
+        press.dragging = true;
+        const rect = card.getBoundingClientRect();
+        const ghost = card.cloneNode(true);
+        ghost.classList.add('note-drag-ghost');
+        ghost.style.left = `${rect.left}px`;
+        ghost.style.top = `${rect.top}px`;
+        ghost.style.width = `${rect.width}px`;
+        ghost.style.height = `${rect.height}px`;
+        document.body.appendChild(ghost);
+        press.ghost = ghost;
+        press.ghostBaseX = rect.left;
+        press.ghostBaseY = rect.top;
+        card.classList.add('drag-source-dim');
+      }
+      e.preventDefault();
+      press.ghost.style.transform = `translate(${dx}px, ${dy}px) scale(1.03)`;
+      const zone = zoneAt(e.clientX, e.clientY);
+      noteDragBarEl.querySelectorAll('.note-drag-zone').forEach(z => z.classList.toggle('active', z === zone));
+    }, { passive: false });
+
+    const finish = (commit) => {
+      if (!press) return;
+      const wasLong = press.longFired;
+      const wasDragging = press.dragging;
+      const zone = commit && wasDragging ? zoneAt(press.lastX, press.lastY) : null;
+      const act = zone ? zone.getAttribute('data-drag-act') : null;
+      cleanup();
+      if (!wasLong) return; // 短按交给 click
+      suppressClick();
+      if (act === 'share') shareNoteById(noteId);
+      else if (act === 'move') moveNoteById(noteId);
+      else if (act === 'delete') deleteNoteById(noteId);
+      else if (!wasDragging) {
+        if (ui.batchMode) return;
+        if (scope.type === 'trash') openTrashNoteSheet(noteId);
+        else openNoteActionSheet(noteId);
+      }
+      // 拖动后松在空白/原处：取消，什么都不做
+    };
+    card.addEventListener('pointermove', e => { if (press) { press.lastX = e.clientX; press.lastY = e.clientY; } });
+    card.addEventListener('pointerup', e => { if (press) { press.lastX = e.clientX; press.lastY = e.clientY; } finish(true); });
+    card.addEventListener('pointercancel', () => finish(false));
+    card.addEventListener('contextmenu', e => e.preventDefault());
+    card.addEventListener('click', e => {
+      const suppressedAt = Number(card.dataset.suppressClick || 0);
+      if (suppressedAt && Date.now() - suppressedAt < 600) {
+        e.preventDefault();
+        card.dataset.suppressClick = '';
+        return;
+      }
+      if (ui.batchMode) {
+        if (ui.selectedIds.has(noteId)) {
+          ui.selectedIds.delete(noteId);
+          ui.selectedOrder = ui.selectedOrder.filter(id => id !== noteId);
+        } else {
+          ui.selectedIds.add(noteId);
+          ui.selectedOrder.push(noteId);
+        }
+        updateBatchUi();
+        renderHome();
+        return;
+      }
+      if (scope.type === 'trash') openTrashNoteSheet(noteId);
+      else openEditor(noteId);
+    });
+  }
+
   function buildSearchSnippet(content, query) {
     const raw = String(content || '');
     const q = String(query || '').trim();
@@ -551,34 +707,7 @@
         .map(n => renderNoteCardHtml(n, { showFolder: scope.type === 'all' }))
         .join('');
       container.querySelectorAll('.note-card').forEach(card => {
-        const noteId = card.getAttribute('data-note-id');
-        bindLongPress(
-          card,
-          () => {
-            if (ui.batchMode) {
-              if (ui.selectedIds.has(noteId)) {
-                ui.selectedIds.delete(noteId);
-                ui.selectedOrder = ui.selectedOrder.filter(id => id !== noteId);
-              } else {
-                ui.selectedIds.add(noteId);
-                ui.selectedOrder.push(noteId);
-              }
-              updateBatchUi();
-              renderHome();
-              return;
-            }
-            if (scope.type === 'trash') {
-              openTrashNoteSheet(noteId);
-            } else {
-              openEditor(noteId);
-            }
-          },
-          () => {
-            if (ui.batchMode) return;
-            if (scope.type === 'trash') openTrashNoteSheet(noteId);
-            else openNoteActionSheet(noteId);
-          }
-        );
+        bindNoteCardPress(card, card.getAttribute('data-note-id'), scope);
       });
     } else {
       container.innerHTML = '';
@@ -762,6 +891,34 @@
   }
 
   // ===== 快捷操作菜单（笔记 / 回收站 / 文件夹） =====
+  // 笔记单篇操作（长按菜单与长按拖到底部共用同一套逻辑）
+  function shareNoteById(noteId) {
+    const note = B.getNoteById(noteId);
+    if (note) openShareModal([note]);
+  }
+  function moveNoteById(noteId) {
+    const note = B.getNoteById(noteId);
+    if (!note) return;
+    openFolderPicker({
+      title: '移动便签到…',
+      selectedPath: note.zone === 'normal' ? note.folderPath : '',
+      onPick: targetPath => {
+        B.moveNoteToFolder(noteId, targetPath);
+        renderHome();
+        showToast(`已移动到「${B.getBaseName(targetPath)}」`);
+      }
+    });
+  }
+  function deleteNoteById(noteId) {
+    B.moveNoteToTrash(noteId);
+    renderHome();
+    showUndoToast('已移入最近删除', () => {
+      B.restoreNoteFromTrash(noteId);
+      renderHome();
+      showToast('已恢复');
+    });
+  }
+
   function openNoteActionSheet(noteId) {
     const note = B.getNoteById(noteId);
     if (!note) return;
@@ -814,7 +971,7 @@
     }
     $('actShare').onclick = () => {
       closeModal();
-      openShareModal([note]);
+      shareNoteById(noteId);
     };
     $('actMerge').onclick = () => {
       closeModal();
@@ -827,15 +984,7 @@
     };
     $('actMove').onclick = () => {
       closeModal();
-      openFolderPicker({
-        title: '移动便签到…',
-        selectedPath: note.zone === 'normal' ? note.folderPath : '',
-        onPick: targetPath => {
-          B.moveNoteToFolder(noteId, targetPath);
-          renderHome();
-          showToast(`已移动到「${B.getBaseName(targetPath)}」`);
-        }
-      });
+      moveNoteById(noteId);
     };
     $('actPrivate').onclick = () => {
       closeModal();
@@ -850,10 +999,8 @@
       }
     };
     $('actDelete').onclick = () => {
-      B.moveNoteToTrash(noteId);
       closeModal();
-      renderHome();
-      showToast('已移入最近删除');
+      deleteNoteById(noteId);
     };
   }
 
@@ -4361,7 +4508,7 @@
       // 水平分隔线（实线 / 虚线 / 波浪线 / 双线）
       const hrStyle = detectHrStyle(trimmed);
       if (hrStyle) {
-        html.push(`<div class="md-hr md-hr-${hrStyle} md-copy-block" data-raw-start="${i + lineOff}" data-raw-end="${i + lineOff}" data-hr-line="1" role="separator"><span class="md-hr-ornament"></span></div>`);
+        html.push(`<div class="md-hr md-hr-${hrStyle} md-copy-block" data-raw-start="${i + lineOff}" data-raw-end="${i + lineOff}" data-hr-line="1" role="separator"></div>`);
         i++;
         continue;
       }
@@ -5620,8 +5767,8 @@
         return;
       }
       if (block.type === 'hr') {
-        laid.push({ kind: 'hr', x: padX, y: y + 18, w: maxW, style: block.style });
-        y += 52;
+        laid.push({ kind: 'hr', x: padX, y: y + 14, w: maxW, style: block.style });
+        y += 36;
         return;
       }
       if (block.type === 'chart') {
@@ -6236,70 +6383,34 @@
   }
 
   function drawCanvasHr(ctx, x, y, w, style, palette) {
-    // v1.10.0：全宽渐隐线 + 中心暖黄菱形饰点，与阅读视图一致
+    // v1.18.0 OPPO式：通栏细线、无渐隐无饰点，与阅读视图一致
     const muted = (palette && palette.muted) || '#8E8E93';
-    const gap = 26;
-    const mid = x + w / 2;
     ctx.save();
-    ctx.lineWidth = 2.6;
-    ctx.lineCap = 'round';
-    const segments = [[x, mid - gap], [mid + gap, x + w]];
-    segments.forEach(([x0, x1], segIdx) => {
-      if (x1 <= x0) return;
-      const grad = ctx.createLinearGradient(x0, y, x1, y);
-      if (segIdx === 0) {
-        grad.addColorStop(0, `${muted}00`);
-        grad.addColorStop(0.55, muted);
-        grad.addColorStop(1, 'rgba(245, 166, 35, 0.85)');
-      } else {
-        grad.addColorStop(0, 'rgba(245, 166, 35, 0.85)');
-        grad.addColorStop(0.45, muted);
-        grad.addColorStop(1, `${muted}00`);
-      }
-      ctx.strokeStyle = grad;
-      if (style === 'dashed') {
-        ctx.setLineDash([11, 9]);
-        ctx.beginPath();
-        ctx.moveTo(x0, y);
-        ctx.lineTo(x1, y);
-        ctx.stroke();
-        ctx.setLineDash([]);
-      } else if (style === 'double') {
-        ctx.lineWidth = 2;
-        [-5, 5].forEach(dy => {
-          ctx.beginPath();
-          ctx.moveTo(x0, y + dy);
-          ctx.lineTo(x1, y + dy);
-          ctx.stroke();
-        });
-      } else if (style === 'wavy') {
-        ctx.strokeStyle = 'rgba(245, 166, 35, 0.8)';
-        ctx.beginPath();
-        const amp = 6;
-        const wave = 30;
-        ctx.moveTo(x0, y);
-        for (let px = 0; px <= x1 - x0; px += 3) {
-          ctx.lineTo(x0 + px, y + Math.sin((px / wave) * Math.PI * 2) * amp);
-        }
-        ctx.stroke();
-      } else {
-        ctx.beginPath();
-        ctx.moveTo(x0, y);
-        ctx.lineTo(x1, y);
-        ctx.stroke();
-      }
-    });
-    // 中心菱形饰点
-    ctx.translate(mid, y);
-    ctx.rotate(Math.PI / 4);
-    const grad = ctx.createLinearGradient(-8, -8, 8, 8);
-    grad.addColorStop(0, '#FFC65C');
-    grad.addColorStop(1, '#F08A00');
-    ctx.fillStyle = grad;
-    ctx.shadowColor = 'rgba(245, 166, 35, 0.55)';
-    ctx.shadowBlur = 12;
-    canvasRoundRect(ctx, -7.5, -7.5, 15, 15, 3.5);
-    ctx.fill();
+    ctx.strokeStyle = muted;
+    ctx.lineWidth = 1.6;
+    ctx.lineCap = 'butt';
+    if (style === 'dashed') {
+      ctx.setLineDash([9, 7]);
+      ctx.beginPath(); ctx.moveTo(x, y); ctx.lineTo(x + w, y); ctx.stroke();
+      ctx.setLineDash([]);
+    } else if (style === 'double') {
+      [-3.5, 3.5].forEach(dy => {
+        ctx.beginPath(); ctx.moveTo(x, y + dy); ctx.lineTo(x + w, y + dy); ctx.stroke();
+      });
+    } else if (style === 'wavy') {
+      // 手绘感：大段平直，约三成处一个小波折
+      const k = x + w * 0.27;
+      ctx.beginPath();
+      ctx.moveTo(x, y);
+      ctx.lineTo(k, y);
+      ctx.quadraticCurveTo(k + w * 0.035, y, k + w * 0.05, y - 5);
+      ctx.quadraticCurveTo(k + w * 0.065, y - 8, k + w * 0.09, y - 2);
+      ctx.quadraticCurveTo(k + w * 0.11, y + 3, k + w * 0.145, y);
+      ctx.lineTo(x + w, y);
+      ctx.stroke();
+    } else {
+      ctx.beginPath(); ctx.moveTo(x, y); ctx.lineTo(x + w, y); ctx.stroke();
+    }
     ctx.restore();
   }
 
