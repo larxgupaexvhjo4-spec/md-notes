@@ -230,6 +230,7 @@
     $('btnBatchMove').innerHTML = `${renderUiIcon('folder', 19)}<span>移动</span>`;
     $('btnBatchPrivate').innerHTML = `${renderUiIcon('lock', 19)}<span>设为私密</span>`;
     $('btnBatchPin').innerHTML = `${renderUiIcon('pin', 19)}<span>置顶</span>`;
+    $('btnBatchSplit').innerHTML = `${renderUiIcon('split', 19)}<span>拆分</span>`;
     $('btnBatchMerge').innerHTML = `${renderUiIcon('merge', 19)}<span>合并</span>`;
     $('btnBatchRename').innerHTML = `${renderUiIcon('edit', 19)}<span>重命名</span>`;
     $('btnBatchDelete').innerHTML = `${renderUiIcon('trash', 19)}<span>删除</span>`;
@@ -896,9 +897,10 @@
     const show = (id, on) => { const el = $(id); if (el) { el.classList.toggle('hidden', !on); el.disabled = n === 0; } };
     show('btnBatchShare', true);
     show('btnBatchMove', true);
-    show('btnBatchPrivate', !isFolder && n === 1);
-    show('btnBatchPin', !isFolder && n === 1);
-    show('btnBatchMerge', n > 1);
+    show('btnBatchPrivate', !isFolder && n >= 1);
+    show('btnBatchPin', n >= 1);
+    show('btnBatchSplit', !isFolder && n === 1);
+    show('btnBatchMerge', n >= 1);
     show('btnBatchRename', isFolder && n === 1);
     show('btnBatchDelete', true);
     if (!isFolder && n === 1) {
@@ -907,6 +909,13 @@
         $('btnBatchPrivate').innerHTML = `${renderUiIcon(note.zone === 'private' ? 'unlock' : 'lock', 19)}<span>${note.zone === 'private' ? '移出私密' : '设为私密'}</span>`;
         $('btnBatchPin').innerHTML = `${renderUiIcon('pin', 19)}<span>${B.isNotePinned(note) ? '取消置顶' : '置顶'}</span>`;
       }
+    }
+    if (isFolder && n >= 1) {
+      const allPinned = [...ui.selectedFolders].every(fp => B.isFolderPinned(fp));
+      $('btnBatchPin').innerHTML = `${renderUiIcon('pin', 19)}<span>${allPinned ? '取消置顶' : '置顶'}</span>`;
+    } else if (!isFolder && n > 1) {
+      $('btnBatchPin').innerHTML = `${renderUiIcon('pin', 19)}<span>置顶</span>`;
+      $('btnBatchPrivate').innerHTML = `${renderUiIcon('lock', 19)}<span>设为私密</span>`;
     }
     $('btnBatchDone').classList.toggle('hidden', ui.batchPurpose === 'edit');
     const total = isFolder ? currentSubfolders().length : visibleNotesForScope(ui.viewScope).length;
@@ -1286,7 +1295,7 @@
     return out;
   }
 
-  function openFolderPicker({ title = '选择文件夹', selectedPath = '', excludeSubtree = null, excludeSubtrees = null, onPick }) {
+  function openFolderPicker({ title = '选择文件夹', selectedPath = '', excludeSubtree = null, excludeSubtrees = null, allowCreate = true, onPick }) {
     const tree = flattenFoldersTree('', 0, excludeSubtrees || excludeSubtree);
     const rows = [
       `<button class="action-item" data-pick-path="">
@@ -1319,11 +1328,14 @@
           <h3 class="sheet-title">${escapeHtml(title)}</h3>
           <button class="pill-action-btn" id="fpClose">取消</button>
         </div>
-        <div class="action-list" style="max-height:52vh;overflow-y:auto">${rows.join('')}</div>
+        <div class="action-list" style="max-height:52vh;overflow-y:auto">${allowCreate ? `<button class="action-item" id="fpNewFolder"><span class="action-item-left"><span class="folder-icon-badge" style="width:28px;height:28px;border-radius:9px;background:var(--accent);color:#1A1200">${renderUiIcon('plus', 15)}</span><span>新建文件夹</span></span></button>` : ''}${rows.join('')}</div>
       </div>`
     );
 
     $('fpClose').onclick = closeModal;
+    if ($('fpNewFolder')) $('fpNewFolder').onclick = () => {
+      openNotebookModal({ defaultParent: selectedPath || '', excludeSubtrees: excludeSubtrees || excludeSubtree, onCreated: newPath => { if (onPick) onPick(newPath); } });
+    };
     $('modalBackdrop').querySelectorAll('[data-pick-path]').forEach(btn => {
       btn.onclick = () => {
         const path = btn.getAttribute('data-pick-path') || '';
@@ -1334,7 +1346,7 @@
   }
 
   // ===== 新建 / 编辑笔记本弹窗（12色 2×6 + 21图标 3×7） =====
-  function openNotebookModal({ editPath = null, defaultParent = '' } = {}) {
+  function openNotebookModal({ editPath = null, defaultParent = '', excludeSubtrees = null, onCreated = null } = {}) {
     const isEdit = !!editPath;
     const oldMeta = isEdit ? B.getFolderMeta(editPath) : { color: FOLDER_COLORS[0].hex, icon: FOLDER_ICONS[0].id };
     let pickedColor = oldMeta.color || '#F5A623';
@@ -1344,7 +1356,7 @@
     const parentOptions = !isEdit
       ? ['<option value="">根目录（一级文件夹）</option>']
           .concat(
-            flattenFoldersTree().map(n =>
+            flattenFoldersTree('', 0, excludeSubtrees).map(n =>
               `<option value="${escapeHtml(n.path)}" ${n.path === defaultParent ? 'selected' : ''}>${'　'.repeat(n.depth)}${escapeHtml(n.name)}</option>`
             )
           )
@@ -1431,6 +1443,9 @@
         const newPath = B.createFolder(parent, name, pickedColor, pickedIcon);
         if (parent) ui.expandedFolders.add(parent);
         showToast(`已创建「${B.getBaseName(newPath)}」`);
+        closeModal(); renderHome(); renderManager();
+        if (onCreated) onCreated(newPath);
+        return;
       }
       closeModal();
       renderHome();
@@ -8512,12 +8527,22 @@
     const topSelectedFolders = () => [...ui.selectedFolders]
       .filter(fp => ![...ui.selectedFolders].some(o => o !== fp && fp.startsWith(o + '/')));
     $('btnBatchPin').onclick = () => {
-      const notes = selectedNotes();
-      if (notes.length !== 1) return;
-      const pinned = B.isNotePinned(notes[0]);
-      B.setNotePinned(notes[0].id, !pinned);
+      if (ui.batchKind === 'folder') {
+        const paths = [...ui.selectedFolders]; if (!paths.length) return;
+        const allPinned = paths.every(fp => B.isFolderPinned(fp));
+        paths.forEach(fp => B.setFolderPinned(fp, !allPinned));
+        exitBatchMode(); renderHome(); renderManager();
+        showToast(allPinned ? '已取消置顶' : '已置顶文件夹'); return;
+      }
+      const notes = selectedNotes(); if (!notes.length) return;
+      const allPinned = notes.every(n => B.isNotePinned(n));
+      notes.forEach(n => B.setNotePinned(n.id, !allPinned));
       exitBatchMode(); renderHome();
-      showToast(pinned ? '已取消置顶' : '已置顶');
+      showToast(allPinned ? '已取消置顶' : '已置顶');
+    };
+    $('btnBatchSplit').onclick = () => {
+      const notes = selectedNotes(); if (notes.length !== 1) return;
+      exitBatchMode(); openSplitView(notes[0].id);
     };
     $('btnBatchMove').onclick = () => {
       if (ui.batchKind === 'folder') {
@@ -8560,6 +8585,7 @@
         openFolderMergeModal();
         return;
       }
+      if (ui.selectedOrder.length === 1) { const id = ui.selectedOrder[0]; enterBatchMode('merge', [id]); showToast('已预选第 1 篇，请继续选择要合体的笔记'); return; }
       if (ui.selectedOrder.length < 2) return showToast('请至少选择 2 篇笔记进行合并');
       openMergeConfirmModal();
     };
@@ -8571,7 +8597,8 @@
     };
     $('btnBatchPrivate').onclick = () => {
       const notes = selectedNotes();
-      if (notes.length !== 1) return;
+      if (!notes.length) return;
+      if (notes.length > 1) { notes.forEach(n => B.moveNoteToPrivate(n.id)); exitBatchMode(); renderHome(); showToast(`已将 ${notes.length} 篇移入私密便签`); return; }
       if (notes[0].zone === 'private') {
         B.moveNoteToFolder(notes[0].id, '');
         exitBatchMode(); renderHome(); showToast('已移出私密区至默认夹');
@@ -9950,7 +9977,7 @@
     const baseTitle = (src.title || (src.filename || '').replace(/\.md$/i, '') || '未命名').trim();
     const hasDetectedHeading = segs.some(s => !!s.detectedHeading);
     let stripHeading = hasDetectedHeading;
-    let trashOriginal = false;
+    let trashOriginal = true;
     const fallbackTitle = idx => `${baseTitle} (${idx + 1})`;
     const titles = segs.map((s, idx) => (s.detectedHeading || fallbackTitle(idx)).slice(0, 80));
     const getContent = s => (stripHeading && s.detectedHeading ? s.bodyWithoutHeading : s.bodyWithHeading);
@@ -9988,7 +10015,7 @@
         ` : ''}
         <div class="share-merge-row">
           <span>拆分后将原笔记移入最近删除</span>
-          <button class="toggle" id="toggleSplitTrash" role="switch" aria-checked="false" aria-label="拆分后移入最近删除"></button>
+          <button class="toggle on" id="toggleSplitTrash" role="switch" aria-checked="true" aria-label="拆分后移入最近删除"></button>
         </div>
         <button class="batch-share-primary" id="btnConfirmSplit">${renderUiIcon('split', 18)}<span>确认拆分为 ${segs.length} 篇</span></button>
       </div>`

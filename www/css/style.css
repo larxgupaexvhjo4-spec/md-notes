@@ -836,9 +836,11 @@ mark.hl {
   border-top: 1px solid var(--border);
   display: flex;
   align-items: center;
-  justify-content: space-around;
+  justify-content: flex-start;
   gap: 6px;
   z-index: 16;
+  overflow-x: auto;
+  scrollbar-width: none;
 }
 
 .batch-btn {
@@ -850,8 +852,8 @@ mark.hl {
   color: var(--text-primary);
   padding: 6px 4px;
   border-radius: 10px;
-  flex: 1;
-  min-width: 0;
+  flex: 1 0 52px;
+  min-width: 52px;
 }
 
 .batch-btn:active {
