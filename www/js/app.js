@@ -9639,7 +9639,7 @@
     };
     skipFusionAnimation = finish;
     const timer = setTimeout(fadeOutAndFinish, 5800); // 1.45倍速后总时长约5.2s+余量
-    video.addEventListener('timeupdate', () => { if (video.currentTime >= 5.3) doFlash(); // 媒体时间，变速后实际约3.7s });
+    video.addEventListener('timeupdate', () => { if (video.currentTime >= 5.3) doFlash(); }); // 媒体时间5.3s，1.45倍速实际约3.7s
     video.addEventListener('ended', fadeOutAndFinish);
     video.addEventListener('error', finish);
     overlay.addEventListener('pointerdown', finish, { once: true });
