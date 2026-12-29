@@ -485,37 +485,34 @@ button:focus-visible, input:focus-visible, textarea:focus-visible {
   justify-content: space-between;
 }
 
-/* 子文件夹横向可滑动大卡片行 */
+/* v2.0.1 文件夹小卡：两个并排宽度合起来等于一张笔记卡（一排 4 个） */
 .folder-cards-grid {
-  display: flex;
-  overflow-x: auto;
-  overflow-y: hidden;
-  gap: 10px;
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 8px;
   margin-bottom: 14px;
-  padding-bottom: 2px;
-  scrollbar-width: none;
-  -webkit-overflow-scrolling: touch;
-  scroll-snap-type: x proximity;
 }
 
-.folder-cards-grid::-webkit-scrollbar {
-  display: none;
+/* 列表模式下文件夹一排 2 个（笔记一排 1 张，仍是两个文件夹=一张笔记宽） */
+.folder-cards-grid.list-mode {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
 }
 
 .folder-card {
   background: var(--surface);
-  border-radius: var(--radius-card);
-  padding: 13px 14px;
+  border-radius: 16px;
+  padding: 10px 6px 8px;
   display: flex;
+  flex-direction: column;
   align-items: center;
-  gap: 10px;
+  gap: 4px;
   border: 1px solid var(--border);
-  text-align: left;
-  min-width: 152px;
-  max-width: 220px;
-  flex-shrink: 0;
-  scroll-snap-align: start;
+  text-align: center;
+  min-width: 0;
   user-select: none;
+  -webkit-user-select: none;
+  -webkit-touch-callout: none;
+  touch-action: pan-y;
   transition: transform 0.12s ease, background 0.12s ease;
 }
 
@@ -525,9 +522,9 @@ button:focus-visible, input:focus-visible, textarea:focus-visible {
 }
 
 .folder-icon-badge {
-  width: 34px;
-  height: 34px;
-  border-radius: 11px;
+  width: 30px;
+  height: 30px;
+  border-radius: 10px;
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -535,27 +532,23 @@ button:focus-visible, input:focus-visible, textarea:focus-visible {
   flex-shrink: 0;
 }
 
-.folder-card-info {
-  flex: 1;
-  min-width: 0;
-}
-
 .folder-card-name {
-  font-size: 14px;
+  font-size: 12.5px;
   font-weight: 600;
+  line-height: 1.3;
   color: var(--text-primary);
   display: flex;
   align-items: center;
-  gap: 4px;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  justify-content: center;
+  gap: 3px;
+  width: 100%;
+  min-width: 0;
+  word-break: break-word;
 }
 
 .folder-card-count {
-  font-size: 12px;
+  font-size: 11px;
   color: var(--text-muted);
-  margin-top: 2px;
 }
 
 .pin-mark {
@@ -1985,7 +1978,7 @@ input[type="range"] {
   border-color: var(--accent) !important;
   margin: 0;
 }
-.note-card.drag-source-dim { opacity: 0.35; }
+.note-card.drag-source-dim, .folder-card.drag-source-dim { opacity: 0.35; }
 .note-drag-bar {
   position: fixed;
   left: 12px;

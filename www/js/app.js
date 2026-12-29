@@ -375,10 +375,10 @@
   }
 
 
-  // v2.0.0 首页笔记卡片：长按不动松手出操作菜单；长按后拖动，底部出现分享/移动/删除三区
-  let noteDragBarEl = null;
-  function ensureNoteDragBar() {
-    if (noteDragBarEl) return noteDragBarEl;
+  // v2.0.1 通用底部三区：笔记卡 / 文件夹卡 / 笔记内块共用「分享 / 移动 / 删除」
+  let dragBarEl = null;
+  function ensureDragBar() {
+    if (dragBarEl) return dragBarEl;
     const bar = document.createElement('div');
     bar.className = 'note-drag-bar';
     bar.innerHTML = `
@@ -386,40 +386,49 @@
       <div class="note-drag-zone" data-drag-act="move">${renderUiIcon('folder', 22)}<span>移动</span></div>
       <div class="note-drag-zone danger" data-drag-act="delete">${renderUiIcon('trash', 22)}<span>删除</span></div>`;
     document.body.appendChild(bar);
-    noteDragBarEl = bar;
+    dragBarEl = bar;
     return bar;
   }
+  function showDragBar() { ensureDragBar().classList.add('show'); }
+  function hideDragBar() {
+    if (!dragBarEl) return;
+    dragBarEl.classList.remove('show');
+    dragBarEl.querySelectorAll('.note-drag-zone.active').forEach(z => z.classList.remove('active'));
+  }
+  function dragZoneAt(x, y) {
+    if (!dragBarEl || !dragBarEl.classList.contains('show')) return null;
+    for (const z of dragBarEl.querySelectorAll('.note-drag-zone')) {
+      const r = z.getBoundingClientRect();
+      if (x >= r.left && x <= r.right && y >= r.top - 18 && y <= r.bottom + 18) return z;
+    }
+    return null;
+  }
+  function setDragZoneActive(zone) {
+    if (!dragBarEl) return;
+    dragBarEl.querySelectorAll('.note-drag-zone').forEach(z => z.classList.toggle('active', z === zone));
+  }
 
-  function bindNoteCardPress(card, noteId, scope) {
-    // v2.0.0 宽容触发：长按 380ms 到时震动+底部三区出现；计时内微动不取消，
-    // 按住超过 300ms 后开始移动也直接进入拖拽（不用先停稳再拖）；
-    // move/up 挂 document，setPointerCapture 失败也不丢手势；pointercancel 不吞已触发的长按。
+  // 卡片长按拖拽通用绑定：长按不动松手 onLong；拖到底部三区松手 onAction(act)；短按 onTap。
+  // 宽容触发：380ms 到时震动+三区出现，计时内微动不取消（>28px 明显滚动才取消），
+  // 按住 ≥300ms 后移动直接进拖拽；pointer 与 touch 双通道（真机 WebView 兜底），
+  // move/up 挂 document，contextmenu 直接触发长按，pointercancel 不吞已触发长按。
+  function bindDragCard(el, opts) {
     let press = null;
-    const suppressClick = () => { card.dataset.suppressClick = String(Date.now()); };
-
-    const zoneAt = (x, y) => {
-      if (!noteDragBarEl) return null;
-      for (const z of noteDragBarEl.querySelectorAll('.note-drag-zone')) {
-        const r = z.getBoundingClientRect();
-        if (x >= r.left && x <= r.right && y >= r.top - 18 && y <= r.bottom + 18) return z;
-      }
-      return null;
-    };
+    const suppressClick = () => { el.dataset.suppressClick = String(Date.now()); };
 
     const cleanup = () => {
       if (!press) return;
       clearTimeout(press.timer);
+      clearTimeout(press.cancelFallback);
       if (press.ghost) press.ghost.remove();
-      card.classList.remove('drag-source-dim');
-      if (noteDragBarEl) {
-        noteDragBarEl.classList.remove('show');
-        noteDragBarEl.querySelectorAll('.note-drag-zone.active').forEach(z => z.classList.remove('active'));
-      }
+      el.classList.remove('drag-source-dim');
+      hideDragBar();
       document.removeEventListener('pointermove', onDocMove, { passive: false });
       document.removeEventListener('pointerup', onDocUp);
       document.removeEventListener('pointercancel', onDocCancel);
       document.removeEventListener('touchmove', onDocTouchMove, { passive: false });
       document.removeEventListener('touchend', onDocTouchEnd);
+      document.removeEventListener('touchcancel', onDocTouchEnd);
       press = null;
     };
 
@@ -427,39 +436,26 @@
       if (!press || press.longFired) return;
       press.longFired = true;
       if (navigator.vibrate) try { navigator.vibrate(18); } catch (_) {}
-      if (press.dragEnabled && !press.edgeStart) {
-        ensureNoteDragBar().classList.add('show');
-        try { card.setPointerCapture(press.pointerId); } catch (_) {}
-      }
+      if (press.dragEnabled && !press.edgeStart) showDragBar();
     };
 
-    const onDocTouchMove = e => { if (press && press.longFired && press.dragEnabled) e.preventDefault(); };
-    const onDocTouchEnd = e => {
-      if (!press || !press.longFired) return;
-      const t = e.changedTouches && e.changedTouches[0];
-      if (t) { press.lastX = t.clientX; press.lastY = t.clientY; }
-      finish(true);
-    };
-
-    const onDocMove = e => {
-      if (!press || e.pointerId !== press.pointerId) return;
-      press.lastX = e.clientX; press.lastY = e.clientY;
-      const dx = e.clientX - press.startX;
-      const dy = e.clientY - press.startY;
+    const movePress = (x, y) => {
+      if (!press) return;
+      press.lastX = x; press.lastY = y;
+      const dx = x - press.startX;
+      const dy = y - press.startY;
       const dist = Math.hypot(dx, dy);
       if (!press.longFired) {
-        // 按住够久后开始拖：不等计时器，直接触发长按进入拖拽
         if (Date.now() - press.startAt >= 300 && dist >= 8) fireLong();
-        else if (dist > 28) cleanup(); // 明显滚动/侧滑才取消，微动不取消
+        else if (dist > 28) { cleanup(); return; }
         if (!press || !press.longFired) return;
       }
       if (!press.dragEnabled || press.edgeStart) return;
-      e.preventDefault();
       if (!press.dragging) {
         if (dist < 8) return;
         press.dragging = true;
-        const rect = card.getBoundingClientRect();
-        const ghost = card.cloneNode(true);
+        const rect = el.getBoundingClientRect();
+        const ghost = el.cloneNode(true);
         ghost.classList.add('note-drag-ghost');
         ghost.style.left = `${rect.left}px`;
         ghost.style.top = `${rect.top}px`;
@@ -467,53 +463,63 @@
         ghost.style.height = `${rect.height}px`;
         document.body.appendChild(ghost);
         press.ghost = ghost;
-        card.classList.add('drag-source-dim');
+        el.classList.add('drag-source-dim');
       }
       press.ghost.style.transform = `translate(${dx}px, ${dy}px) scale(1.03)`;
-      const zone = zoneAt(e.clientX, e.clientY);
-      noteDragBarEl.querySelectorAll('.note-drag-zone').forEach(z => z.classList.toggle('active', z === zone));
+      setDragZoneActive(dragZoneAt(x, y));
     };
 
     const finish = (commit) => {
       if (!press) return;
       const wasLong = press.longFired;
       const wasDragging = press.dragging;
-      const zone = commit && wasDragging ? zoneAt(press.lastX, press.lastY) : null;
+      const zone = commit && wasDragging ? dragZoneAt(press.lastX, press.lastY) : null;
       const act = zone ? zone.getAttribute('data-drag-act') : null;
       cleanup();
       if (!wasLong) return; // 短按交给 click
       suppressClick();
-      if (act === 'share') shareNoteById(noteId);
-      else if (act === 'move') moveNoteById(noteId);
-      else if (act === 'delete') deleteNoteById(noteId);
-      else if (!wasDragging) {
-        if (ui.batchMode) return;
-        if (scope.type === 'trash') openTrashNoteSheet(noteId);
-        else openNoteActionSheet(noteId);
-      }
+      if (act) opts.onAction(act);
+      else if (!wasDragging && opts.onLong) opts.onLong();
       // 拖动后松在空白/原处：取消，什么都不做
     };
+
+    const onDocMove = e => {
+      if (!press || (press.pointerId != null && e.pointerId !== press.pointerId)) return;
+      if (press.longFired && press.dragEnabled) e.preventDefault();
+      movePress(e.clientX, e.clientY);
+    };
     const onDocUp = e => {
-      if (!press || e.pointerId !== press.pointerId) return;
+      if (!press || (press.pointerId != null && e.pointerId !== press.pointerId)) return;
       press.lastX = e.clientX; press.lastY = e.clientY;
       finish(true);
     };
     const onDocCancel = e => {
-      if (!press || e.pointerId !== press.pointerId) return;
+      if (!press || (press.pointerId != null && e.pointerId !== press.pointerId)) return;
       if (!press.longFired) { cleanup(); return; }
-      // 已长按触发：不直接消失，等 touchend/pointerup 收尾；兜底 600ms 后按菜单收尾
       press.cancelFallback = setTimeout(() => finish(false), 600);
     };
+    const onDocTouchMove = e => {
+      if (!press) return;
+      const t = e.touches && e.touches[0];
+      if (!t) return;
+      if (press.longFired && press.dragEnabled) e.preventDefault(); // 锁滚动
+      movePress(t.clientX, t.clientY);
+    };
+    const onDocTouchEnd = e => {
+      if (!press || !press.longFired) return;
+      const t = e.changedTouches && e.changedTouches[0];
+      if (t) { press.lastX = t.clientX; press.lastY = t.clientY; }
+      finish(true);
+    };
 
-    card.addEventListener('pointerdown', e => {
-      if (e.button !== undefined && e.button !== 0) return;
-      if (press) cleanup();
-      const dragEnabled = !ui.batchMode && scope.type !== 'trash';
+    const startPress = (x, y, pointerId) => {
+      if (press) return; // pointer/touch 双通道只认先到的
       press = {
-        startX: e.clientX, startY: e.clientY, lastX: e.clientX, lastY: e.clientY,
-        pointerId: e.pointerId, startAt: Date.now(),
-        longFired: false, dragging: false, ghost: null, dragEnabled,
-        edgeStart: e.clientX < 20 || e.clientX > window.innerWidth - 20,
+        startX: x, startY: y, lastX: x, lastY: y,
+        pointerId, startAt: Date.now(),
+        longFired: false, dragging: false, ghost: null,
+        dragEnabled: opts.canDrag ? opts.canDrag() : true,
+        edgeStart: x < 20 || x > window.innerWidth - 20,
         timer: setTimeout(fireLong, 380)
       };
       document.addEventListener('pointermove', onDocMove, { passive: false });
@@ -521,30 +527,112 @@
       document.addEventListener('pointercancel', onDocCancel);
       document.addEventListener('touchmove', onDocTouchMove, { passive: false });
       document.addEventListener('touchend', onDocTouchEnd);
-    });
+      document.addEventListener('touchcancel', onDocTouchEnd);
+    };
 
-    card.addEventListener('contextmenu', e => e.preventDefault());
-    card.addEventListener('click', e => {
-      const suppressedAt = Number(card.dataset.suppressClick || 0);
+    el.addEventListener('pointerdown', e => {
+      if (e.button !== undefined && e.button !== 0) return;
+      startPress(e.clientX, e.clientY, e.pointerId);
+    });
+    el.addEventListener('touchstart', e => {
+      const t = e.touches && e.touches[0];
+      if (t) startPress(t.clientX, t.clientY, null);
+    }, { passive: true });
+    el.addEventListener('contextmenu', e => { e.preventDefault(); fireLong(); });
+    el.addEventListener('click', e => {
+      const suppressedAt = Number(el.dataset.suppressClick || 0);
       if (suppressedAt && Date.now() - suppressedAt < 600) {
         e.preventDefault();
-        card.dataset.suppressClick = '';
+        el.dataset.suppressClick = '';
         return;
       }
-      if (ui.batchMode) {
-        if (ui.selectedIds.has(noteId)) {
-          ui.selectedIds.delete(noteId);
-          ui.selectedOrder = ui.selectedOrder.filter(id => id !== noteId);
-        } else {
-          ui.selectedIds.add(noteId);
-          ui.selectedOrder.push(noteId);
+      opts.onTap(e);
+    });
+  }
+
+  function bindNoteCardPress(card, noteId, scope) {
+    bindDragCard(card, {
+      canDrag: () => !ui.batchMode && scope.type !== 'trash',
+      onTap: () => {
+        if (ui.batchMode) {
+          if (ui.selectedIds.has(noteId)) {
+            ui.selectedIds.delete(noteId);
+            ui.selectedOrder = ui.selectedOrder.filter(id => id !== noteId);
+          } else {
+            ui.selectedIds.add(noteId);
+            ui.selectedOrder.push(noteId);
+          }
+          updateBatchUi();
+          renderHome();
+          return;
         }
-        updateBatchUi();
-        renderHome();
-        return;
+        if (scope.type === 'trash') openTrashNoteSheet(noteId);
+        else openEditor(noteId);
+      },
+      onLong: () => {
+        if (ui.batchMode) return;
+        if (scope.type === 'trash') openTrashNoteSheet(noteId);
+        else openNoteActionSheet(noteId);
+      },
+      onAction: act => {
+        if (act === 'share') shareNoteById(noteId);
+        else if (act === 'move') moveNoteById(noteId);
+        else if (act === 'delete') deleteNoteById(noteId);
       }
-      if (scope.type === 'trash') openTrashNoteSheet(noteId);
-      else openEditor(noteId);
+    });
+  }
+
+  function bindFolderCardPress(el, path) {
+    bindDragCard(el, {
+      canDrag: () => !ui.batchMode,
+      onTap: () => {
+        ui.viewScope = { type: 'folder', path };
+        renderHome();
+      },
+      onLong: () => openFolderActionSheet(path),
+      onAction: act => {
+        if (act === 'share') shareFolderByPath(path);
+        else if (act === 'move') moveFolderByPath(path);
+        else if (act === 'delete') deleteFolderByPath(path);
+      }
+    });
+  }
+
+  // 笔记内块分享/删除（长按拖到底部三区）
+  const BLOCK_LABELS = { chart: '图表', table: '表格', flashcard: '闪卡', divider: '分割线', code: '代码块' };
+  function shareBlockBySegIdx(segIdx) {
+    const segs = segmentNoteBlocks($('editorBody').value);
+    const seg = segs[segIdx];
+    if (!seg) return;
+    const label = BLOCK_LABELS[seg.type] || '内容';
+    const noteTitle = ($('editorTitle').value || '').trim();
+    openImageSharePreview([{
+      title: noteTitle ? `${noteTitle} · ${label}` : label,
+      filename: `${label}.md`,
+      content: seg.raw
+    }]);
+  }
+  function deleteBlockBySegIdx(segIdx) {
+    const before = $('editorBody').value;
+    const segs = segmentNoteBlocks(before);
+    const seg = segs[segIdx];
+    if (!seg) return;
+    const label = BLOCK_LABELS[seg.type] || '内容';
+    const units = noteBlockUnits(segs);
+    const unit = units.find(u => u.segIdx === segIdx);
+    const removeSet = new Set(unit ? unit.segs : [seg]);
+    let nextSegs = segs.filter(sg => !removeSet.has(sg));
+    // 删掉后清理首尾多余空行块，避免顶部/底部留大空白
+    while (nextSegs.length && nextSegs[0].type === 'blank') nextSegs.shift();
+    while (nextSegs.length && nextSegs[nextSegs.length - 1].type === 'blank') nextSegs.pop();
+    clearInlineSel();
+    ui.wysSelectedIdx = -1;
+    applyEditorBodyEdit(joinNoteBlocks(nextSegs), 0);
+    renderWysiwygEditor(true);
+    showUndoToast(`已删除${label}`, () => {
+      applyEditorBodyEdit(before, 0);
+      renderWysiwygEditor(true);
+      showToast('已恢复');
     });
   }
 
@@ -627,6 +715,24 @@
     `;
   }
 
+  // v2.0.1 主页口径：「全部」只显示未归档（根目录）笔记，文件夹内笔记只在文件夹内看；
+  // 文件夹内与主页均按最后修改时间新→旧（置顶优先保留）。
+  function sortByModified(list) {
+    return [...list].sort((a, b) => {
+      const pa = B.isNotePinned(a) ? 1 : 0;
+      const pb = B.isNotePinned(b) ? 1 : 0;
+      if (pa !== pb) return pb - pa;
+      return (b.updatedAt || 0) - (a.updatedAt || 0);
+    });
+  }
+  function visibleNotesForScope(scope) {
+    if (scope.type === 'all') {
+      return sortByModified(B.getNotesForView(scope).filter(n => !n.folderPath));
+    }
+    if (scope.type === 'folder') return sortByModified(B.getNotesForView(scope));
+    return B.getNotesForView(scope);
+  }
+
   function renderHome() {
     const scope = ui.viewScope;
     const settings = B.getSettings();
@@ -681,13 +787,18 @@
 
     renderCapsules();
 
-    // 子文件夹横滑大卡片区（根目录已由放大横向胶囊承载一级文件夹，避免重复；进入子文件夹后再展示下一级）
-    const subfolders = scope.type === 'folder' && scope.path ? B.getDirectSubfolders(scope.path) : [];
+    // 文件夹小卡区：主页「全部」显示一级文件夹，进入文件夹后显示下一级；
+    // 两个文件夹并排宽度合起来等于一张笔记卡（一排 4 个小卡）。
+    const subfolders = scope.type === 'all'
+      ? B.getDirectSubfolders('')
+      : (scope.type === 'folder' && scope.path ? B.getDirectSubfolders(scope.path) : []);
     const subLabel = $('subfoldersLabel');
     const subGrid = $('subfoldersGrid');
     if (subfolders.length && !ui.batchMode) {
+      subLabel.querySelector('span').textContent = scope.type === 'all' ? '文件夹' : '子文件夹';
       subLabel.classList.remove('hidden');
       subGrid.classList.remove('hidden');
+      subGrid.classList.toggle('list-mode', settings.viewMode === 'list');
       subGrid.innerHTML = subfolders
         .map(f => {
           const meta = B.getFolderMeta(f.path);
@@ -695,40 +806,31 @@
           const pinned = B.isFolderPinned(f.path);
           return `
             <button class="folder-card" data-folder-path="${escapeHtml(f.path)}">
-              <span class="folder-icon-badge" style="background:${escapeHtml(meta.color)}">${renderFolderIcon(meta.icon, 19)}</span>
-              <div class="folder-card-info">
-                <div class="folder-card-name">
-                  ${pinned ? `<span class="pin-mark">${renderUiIcon('pinFill', 12)}</span>` : ''}
-                  <span>${escapeHtml(B.getBaseName(f.path))}</span>
-                </div>
-                <div class="folder-card-count">${count}篇便签</div>
-              </div>
+              <span class="folder-icon-badge" style="background:${escapeHtml(meta.color)}">${renderFolderIcon(meta.icon, 16)}</span>
+              <span class="folder-card-name">${pinned ? `<span class="pin-mark">${renderUiIcon('pinFill', 11)}</span>` : ''}<span>${escapeHtml(B.getBaseName(f.path))}</span></span>
+              <span class="folder-card-count">${count}篇</span>
             </button>
           `;
         })
         .join('');
       subGrid.querySelectorAll('.folder-card').forEach(el => {
-        const path = el.getAttribute('data-folder-path');
-        bindLongPress(
-          el,
-          () => {
-            ui.viewScope = { type: 'folder', path };
-            renderHome();
-          },
-          () => openFolderActionSheet(path)
-        );
+        bindFolderCardPress(el, el.getAttribute('data-folder-path'));
       });
     } else {
       subLabel.classList.add('hidden');
       subGrid.classList.add('hidden');
     }
 
-    // 笔记列表
-    const notes = B.getNotesForView(scope);
-    const totalCount = scope.type === 'folder' ? notes.length : notes.length;
-    const subText = scope.type === 'folder' && subfolders.length
-      ? `${subfolders.length}个子文件夹 · ${totalCount}篇便签`
-      : `${totalCount}篇便签`;
+    // 笔记列表（主页只列未归档笔记；文件夹内列该夹直属笔记，均按修改时间新→旧）
+    const notes = visibleNotesForScope(scope);
+    let subText;
+    if (scope.type === 'all') {
+      subText = `${subfolders.length}个文件夹 · ${notes.length}篇未归档 · 共${B.countAllNormalNotes()}篇`;
+    } else if (scope.type === 'folder' && subfolders.length) {
+      subText = `${subfolders.length}个子文件夹 · ${notes.length}篇便签`;
+    } else {
+      subText = `${notes.length}篇便签`;
+    }
     $('homeSubtitle').textContent = subText;
 
     const container = $('notesContainer');
@@ -737,21 +839,23 @@
     if (notes.length) {
       $('homeEmpty').classList.add('hidden');
       container.innerHTML = notes
-        .map(n => renderNoteCardHtml(n, { showFolder: scope.type === 'all' }))
+        .map(n => renderNoteCardHtml(n, { showFolder: false }))
         .join('');
       container.querySelectorAll('.note-card').forEach(card => {
         bindNoteCardPress(card, card.getAttribute('data-note-id'), scope);
       });
     } else {
       container.innerHTML = '';
-      if (!subfolders.length) {
+      if (!subfolders.length || ui.batchMode) {
         $('homeEmpty').classList.remove('hidden');
         $('homeEmptyText').textContent =
           scope.type === 'trash'
             ? '回收站是空的'
             : scope.type === 'private'
               ? '暂无私密便签，点右下角 + 新建私密笔记'
-              : '暂无便签，点击右下角 + 开始记录';
+              : scope.type === 'all'
+                ? '暂无未归档便签，点击右下角 + 开始记录'
+                : '暂无便签，点击右下角 + 开始记录';
       } else {
         $('homeEmpty').classList.add('hidden');
       }
@@ -805,7 +909,7 @@
       mergeBtn.disabled = n < 2;
       mergeBtn.innerHTML = `${renderUiIcon('merge', 18)}<span>${n < 2 ? `合体（至少选 2 篇，已选 ${n}）` : `合体已选 (${n})`}</span>`;
     }
-    const allNotes = B.getNotesForView(ui.viewScope);
+    const allNotes = visibleNotesForScope(ui.viewScope);
     $('btnBatchSelectAll').textContent =
       allNotes.length && n === allNotes.length ? '全不选' : '全选';
   }
@@ -1075,6 +1179,48 @@
     };
   }
 
+  // 文件夹单项操作（长按菜单与长按拖到底部共用同一套逻辑）
+  function shareFolderByPath(folderPath) {
+    const notes = B.getNotesForView({ type: 'all' })
+      .filter(n => n.folderPath === folderPath || n.folderPath.startsWith(folderPath + '/'));
+    if (!notes.length) { showToast('这个文件夹里还没有便签'); return; }
+    openShareModal(notes);
+  }
+  function moveFolderByPath(folderPath) {
+    openFolderPicker({
+      title: `移动「${B.getBaseName(folderPath)}」到…`,
+      selectedPath: B.getParentPath(folderPath),
+      excludeSubtree: folderPath,
+      onPick: destParent => {
+        const res = B.moveFolder(folderPath, destParent);
+        if (!res.ok) { showToast(res.reason); return; }
+        if (ui.viewScope.type === 'folder' && (ui.viewScope.path === folderPath || ui.viewScope.path.startsWith(folderPath + '/'))) {
+          ui.viewScope = { type: 'folder', path: res.path };
+        }
+        renderHome();
+        renderManager();
+        showToast('文件夹已移动');
+      }
+    });
+  }
+  function deleteFolderByPath(folderPath) {
+    openConfirmDialog({
+      title: '删除文件夹',
+      message: `确认删除「${folderPath}」？内部笔记会安全移入最近删除，不会丢失。`,
+      confirmText: '删除',
+      danger: true,
+      onConfirm: () => {
+        B.deleteFolder(folderPath);
+        if (ui.viewScope.type === 'folder' && (ui.viewScope.path === folderPath || ui.viewScope.path.startsWith(folderPath + '/'))) {
+          ui.viewScope = { type: 'all' };
+        }
+        renderHome();
+        renderManager();
+        showToast('已删除文件夹，笔记已移入回收站');
+      }
+    });
+  }
+
   function openFolderActionSheet(folderPath) {
     const pinned = B.isFolderPinned(folderPath);
     showModal(
@@ -1087,6 +1233,9 @@
         <div class="action-list">
           <button class="action-item" id="faPin">
             <span class="action-item-left">${renderUiIcon('pin', 18)}<span>${pinned ? '取消置顶文件夹' : '置顶文件夹'}</span></span>
+          </button>
+          <button class="action-item" id="faShare">
+            <span class="action-item-left">${renderUiIcon('share', 18)}<span>分享文件夹内便签</span></span>
           </button>
           <button class="action-item" id="faEdit">
             <span class="action-item-left">${renderUiIcon('edit', 18)}<span>编辑名称 / 颜色 / 图标</span></span>
@@ -1112,44 +1261,17 @@
       closeModal();
       openNotebookModal({ editPath: folderPath });
     };
+    $('faShare').onclick = () => {
+      closeModal();
+      shareFolderByPath(folderPath);
+    };
     $('faMove').onclick = () => {
       closeModal();
-      openFolderPicker({
-        title: `移动「${B.getBaseName(folderPath)}」到…`,
-        selectedPath: B.getParentPath(folderPath),
-        excludeSubtree: folderPath,
-        onPick: destParent => {
-          const res = B.moveFolder(folderPath, destParent);
-          if (!res.ok) {
-            showToast(res.reason);
-            return;
-          }
-          if (ui.viewScope.type === 'folder' && (ui.viewScope.path === folderPath || ui.viewScope.path.startsWith(folderPath + '/'))) {
-            ui.viewScope = { type: 'folder', path: res.path };
-          }
-          renderHome();
-          renderManager();
-          showToast('文件夹已移动');
-        }
-      });
+      moveFolderByPath(folderPath);
     };
     $('faDelete').onclick = () => {
       closeModal();
-      openConfirmDialog({
-        title: '删除文件夹',
-        message: `确认删除「${folderPath}」？内部笔记会安全移入最近删除，不会丢失。`,
-        confirmText: '删除',
-        danger: true,
-        onConfirm: () => {
-          B.deleteFolder(folderPath);
-          if (ui.viewScope.type === 'folder' && (ui.viewScope.path === folderPath || ui.viewScope.path.startsWith(folderPath + '/'))) {
-            ui.viewScope = { type: 'all' };
-          }
-          renderHome();
-          renderManager();
-          showToast('已删除文件夹，笔记已移入回收站');
-        }
-      });
+      deleteFolderByPath(folderPath);
     };
   }
 
@@ -8358,7 +8480,7 @@
       renderHome();
     };
     $('btnBatchSelectAll').onclick = () => {
-      const list = B.getNotesForView(ui.viewScope);
+      const list = visibleNotesForScope(ui.viewScope);
       if (ui.selectedIds.size === list.length) {
         ui.selectedIds.clear();
         ui.selectedOrder = [];
@@ -8705,26 +8827,47 @@
         }
         startWysEdit(segIdx);
       });
-      // 长按：图表/表格/闪卡/分割线/代码块拖动排序；文字块长按无动作（不选字不复制）
+      // 长按：图表/表格/闪卡/分割线/代码块拖到底部三区（分享/移动排序/删除）；
+      // 文字块长按无动作（不选字不复制）。宽容触发与卡片一致：380ms、微动不取消、
+      // 按住 ≥300ms 后移动直接进拖拽、document 级 move/up、touchmove 锁滚动。
       const WYS_DRAGGABLE = new Set(['chart', 'flashcard', 'table', 'divider', 'code']);
       let wysPress = null;
       const clearDropIndicators = () => {
         wysEl.querySelectorAll('.wys-drop-before, .wys-drop-after').forEach(el => el.classList.remove('wys-drop-before', 'wys-drop-after'));
       };
-      const endWysPress = (commitDrag) => {
+      const cleanupWysPress = () => {
         if (!wysPress) return;
         clearTimeout(wysPress.timer);
-        const press = wysPress;
-        wysPress = null;
-        if (!press.dragging) return;
-        ui.wysDragEndedAt = Date.now();
+        clearTimeout(wysPress.cancelFallback);
+        wysPress.blockEl.classList.remove('wys-dragging');
+        wysPress.blockEl.style.transform = '';
         wysEl.classList.remove('wys-is-dragging');
         clearDropIndicators();
+        hideDragBar();
+        document.removeEventListener('pointermove', onWysDocMove, { passive: false });
+        document.removeEventListener('pointerup', onWysDocUp);
+        document.removeEventListener('pointercancel', onWysDocCancel);
+        document.removeEventListener('touchmove', onWysDocTouchMove, { passive: false });
+        document.removeEventListener('touchend', onWysDocTouchEnd);
+        document.removeEventListener('touchcancel', onWysDocTouchEnd);
+        wysPress = null;
+      };
+      const endWysPress = (commitDrag) => {
+        if (!wysPress) return;
+        const press = wysPress;
+        const wasDragging = press.dragging;
+        const zone = commitDrag && wasDragging ? dragZoneAt(press.lastX, press.lastY) : null;
+        const act = zone ? zone.getAttribute('data-drag-act') : null;
+        cleanupWysPress();
+        if (!wasDragging) return; // 长按未拖：保持现有选中编辑，不做额外动作
+        ui.wysDragEndedAt = Date.now();
+        if (act === 'share') { shareBlockBySegIdx(press.segIdx); renderWysiwygEditor(true); return; }
+        if (act === 'delete') { deleteBlockBySegIdx(press.segIdx); return; }
+        // 移动区或中间区域松手：按指示线排序落位（拖回原处则无变化）
         if (commitDrag && press.insertBeforeIdx != null) {
           const segs = segmentNoteBlocks($('editorBody').value);
           const nextSegs = moveNoteBlock(segs, press.segIdx, press.insertBeforeIdx);
           if (joinNoteBlocks(nextSegs) !== joinNoteBlocks(segs)) {
-            // 选中跟随被移动的块
             const units = noteBlockUnits(nextSegs);
             const movedRaw = segs[press.segIdx] && segs[press.segIdx].raw;
             const found = units.find(u => u.segs.some(sg => sg.raw === movedRaw && sg.type !== 'blank'));
@@ -8757,49 +8900,112 @@
         }
         wysPress.insertBeforeIdx = insertBefore;
       };
+      const fireWysLong = () => {
+        if (!wysPress || wysPress.dragging) return;
+        wysPress.dragging = true;
+        if (navigator.vibrate) try { navigator.vibrate(18); } catch (_) {}
+        wysPress.blockEl.classList.add('wys-dragging');
+        wysEl.classList.add('wys-is-dragging');
+        showDragBar();
+        updateDragIndicator(wysPress.lastY);
+      };
+      const moveWysPress = (x, y) => {
+        if (!wysPress) return;
+        wysPress.lastX = x; wysPress.lastY = y;
+        const dx = x - wysPress.startX;
+        const dy = y - wysPress.startY;
+        const dist = Math.hypot(dx, dy);
+        if (!wysPress.dragging) {
+          if (Date.now() - wysPress.startAt >= 300 && dist >= 8) fireWysLong();
+          else if (dist > 28) { cleanupWysPress(); return; }
+          if (!wysPress || !wysPress.dragging) return;
+        }
+        wysPress.blockEl.style.transform = `translate(${dx}px, ${dy}px) scale(1.015)`;
+        const zone = dragZoneAt(x, y);
+        // 拖到分享/删除区：高亮该区、清排序指示线；否则高亮移动区并显示落点指示线
+        if (zone && zone.getAttribute('data-drag-act') !== 'move') {
+          setDragZoneActive(zone);
+          clearDropIndicators();
+        } else {
+          const moveZone = dragBarEl ? dragBarEl.querySelector('[data-drag-act="move"]') : null;
+          setDragZoneActive(moveZone);
+          const wrap = document.querySelector('.editor-body-wrap');
+          if (wrap) {
+            const rect = wrap.getBoundingClientRect();
+            if (y < rect.top + 56) wrap.scrollTop -= 10;
+            else if (y > rect.bottom - 56) wrap.scrollTop += 10;
+          }
+          updateDragIndicator(y);
+        }
+      };
+      const onWysDocMove = e => {
+        if (!wysPress || (wysPress.pointerId != null && e.pointerId !== wysPress.pointerId)) return;
+        if (wysPress.dragging) e.preventDefault();
+        moveWysPress(e.clientX, e.clientY);
+      };
+      const onWysDocUp = e => {
+        if (!wysPress || (wysPress.pointerId != null && e.pointerId !== wysPress.pointerId)) return;
+        wysPress.lastX = e.clientX; wysPress.lastY = e.clientY;
+        endWysPress(true);
+      };
+      const onWysDocCancel = e => {
+        if (!wysPress || (wysPress.pointerId != null && e.pointerId !== wysPress.pointerId)) return;
+        if (!wysPress.dragging) { cleanupWysPress(); return; }
+        wysPress.cancelFallback = setTimeout(() => endWysPress(false), 600);
+      };
+      const onWysDocTouchMove = e => {
+        if (!wysPress) return;
+        const t = e.touches && e.touches[0];
+        if (!t) return;
+        if (wysPress.dragging) e.preventDefault();
+        moveWysPress(t.clientX, t.clientY);
+      };
+      const onWysDocTouchEnd = e => {
+        if (!wysPress || !wysPress.dragging) return;
+        const t = e.changedTouches && e.changedTouches[0];
+        if (t) { wysPress.lastX = t.clientX; wysPress.lastY = t.clientY; }
+        endWysPress(true);
+      };
+      const startWysPress = (blockEl, segIdx, segType, x, y, pointerId) => {
+        if (wysPress) return;
+        wysPress = {
+          timer: null, blockEl, segIdx, segType,
+          startX: x, startY: y, lastX: x, lastY: y,
+          pointerId, startAt: Date.now(), dragging: false, insertBeforeIdx: null
+        };
+        wysPress.timer = setTimeout(fireWysLong, 380);
+        document.addEventListener('pointermove', onWysDocMove, { passive: false });
+        document.addEventListener('pointerup', onWysDocUp);
+        document.addEventListener('pointercancel', onWysDocCancel);
+        document.addEventListener('touchmove', onWysDocTouchMove, { passive: false });
+        document.addEventListener('touchend', onWysDocTouchEnd);
+        document.addEventListener('touchcancel', onWysDocTouchEnd);
+      };
+      const wysDragTarget = (target) => {
+        if (ui.wysEditIdx !== -1) return null;
+        if (target.closest('#wysEditTextarea, [data-wys-trailing], [data-wys-gap-after], .md-task-cb, a, .md-wiki-link, [data-flash-action], [data-inline-act], [data-inline-field], [data-heat-day], [data-tree-toggle], [data-backlink-id], [data-chart-expand], input, select, textarea, button')) return null;
+        const blockEl = target.closest('[data-seg-idx]');
+        if (!blockEl) return null;
+        const segType = blockEl.getAttribute('data-seg-type');
+        if (!WYS_DRAGGABLE.has(segType)) return null;
+        return { blockEl, segIdx: Number(blockEl.getAttribute('data-seg-idx')), segType };
+      };
       wysEl.addEventListener('pointerdown', e => {
         if (e.target.closest('[data-inline-act], [data-flash-action], [data-chart-expand]')) e.preventDefault();
         if (e.button !== undefined && e.button !== 0) return;
-        if (ui.wysEditIdx !== -1) return;
-        if (e.target.closest('#wysEditTextarea, [data-wys-trailing], [data-wys-gap-after], .md-task-cb, a, .md-wiki-link, [data-flash-action], [data-inline-act], [data-inline-field], [data-heat-day], [data-tree-toggle], [data-backlink-id], input, select, textarea, button')) return;
-        const blockEl = e.target.closest('[data-seg-idx]');
-        if (!blockEl) return;
-        const segIdx = Number(blockEl.getAttribute('data-seg-idx'));
-        const segType = blockEl.getAttribute('data-seg-type');
-        if (WYS_DRAGGABLE.has(segType)) {
-          wysPress = { timer: null, blockEl, segIdx, segType, startX: e.clientX, startY: e.clientY, pointerId: e.pointerId, dragging: false, insertBeforeIdx: null };
-          wysPress.timer = setTimeout(() => {
-            if (!wysPress || wysPress.blockEl !== blockEl) return;
-            wysPress.dragging = true;
-            if (navigator.vibrate) try { navigator.vibrate(18); } catch (_) {}
-            blockEl.classList.add('wys-dragging');
-            wysEl.classList.add('wys-is-dragging');
-            try { blockEl.setPointerCapture(wysPress.pointerId); } catch (_) {}
-            updateDragIndicator(wysPress.startY);
-          }, 480);
-          return;
-        }
-        // 非拖动块（文字/标题/列表等）长按不做任何事
+        if (e.clientX < 20 || e.clientX > window.innerWidth - 20) return; // 边缘侧滑不冲突
+        const t = wysDragTarget(e.target);
+        if (t) startWysPress(t.blockEl, t.segIdx, t.segType, e.clientX, e.clientY, e.pointerId);
       });
-      wysEl.addEventListener('pointermove', e => {
-        if (!wysPress) return;
-        if (!wysPress.dragging) {
-          if (Math.hypot(e.clientX - wysPress.startX, e.clientY - wysPress.startY) > 10) endWysPress(false);
-          return;
-        }
-        e.preventDefault();
-        const dy = e.clientY - wysPress.startY;
-        wysPress.blockEl.style.transform = `translateY(${dy}px) scale(1.015)`;
-        const wrap = document.querySelector('.editor-body-wrap');
-        if (wrap) {
-          const rect = wrap.getBoundingClientRect();
-          if (e.clientY < rect.top + 56) wrap.scrollTop -= 10;
-          else if (e.clientY > rect.bottom - 56) wrap.scrollTop += 10;
-        }
-        updateDragIndicator(e.clientY);
-      }, { passive: false });
-      wysEl.addEventListener('pointerup', () => endWysPress(true));
-      wysEl.addEventListener('pointercancel', () => endWysPress(false));
+      wysEl.addEventListener('touchstart', e => {
+        const touch = e.touches && e.touches[0];
+        if (!touch || touch.clientX < 20 || touch.clientX > window.innerWidth - 20) return;
+        const t = wysDragTarget(e.target);
+        if (t) startWysPress(t.blockEl, t.segIdx, t.segType, touch.clientX, touch.clientY, null);
+      }, { passive: true });
+      wysEl.addEventListener('contextmenu', e => {
+        if (wysPress) { e.preventDefault(); fireWysLong(); }
+      });
       wysEl.addEventListener('change', e => {
         const inlineInp = e.target.closest('[data-inline-field]');
         if (inlineInp) {
