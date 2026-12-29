@@ -11,7 +11,7 @@
 6. **长按选字铁律**：全应用禁长按选字/弹系统复制菜单，仅正在打字的输入框（input/textarea/contenteditable）可长按选字复制；全局 CSS 禁选与 JS selectstart/contextmenu 守卫严禁删除或弱化；新增界面/功能必须遵守，验收时逐页长按检查。
 
 ## 2. 项目快照
-- **应用名 / 版本**：`md笔记` · `v2.0.3`（`versionCode: 23`）｜**包名**：`com.youhu.mdnotes`
+- **应用名 / 版本**：`md笔记` · `v2.0.4`（`versionCode: 24`）｜**包名**：`com.youhu.mdnotes`
 - **技术栈**：原生 HTML/CSS/JS 单页离线应用 + Capacitor 6 Android + 5 个原生插件
 - **在线试玩**：`https://larxgupaexvhjo4-spec.github.io/md-notes/www/`
 - **GitHub 仓**：`https://github.com/larxgupaexvhjo4-spec/md-notes`

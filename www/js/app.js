@@ -9565,26 +9565,36 @@
 
   // ===== v2.0.3 笔记合体龙珠融合动画（原创Q版SVG，背景不变） =====
   function fusionCharSvg(kind) {
-    const conf = {
-      goten: { hair: '#1c1c22', top: '#f07d18', bottom: '#2456a8', belt: '#2456a8', skin: '#ffd9b3', flip: '' },
-      trunks: { hair: '#8b7cc8', top: '#2e7d6b', bottom: '#5a4a3a', belt: '#c0392b', skin: '#ffd9b3', flip: ' transform="translate(120,0) scale(-1,1)"' },
-      gotenks: { hair: '#ffd23e', top: '#1c1c22', bottom: '#f4f4f4', belt: '#2e9e5b', skin: '#ffd9b3', flip: '' }
-    }[kind];
-    const vest = kind === 'gotenks'
-      ? `<path d="M38 78 L60 92 L82 78 L86 108 L34 108 Z" fill="#1c1c22"/><path d="M38 78 L60 92 L82 78 L80 88 L60 100 L40 88 Z" fill="#f5c542"/>`
-      : `<path d="M36 76 L84 76 L88 110 L32 110 Z" fill="${conf.top}"/>`;
-    return `<svg viewBox="0 0 120 170" aria-hidden="true"><g${conf.flip}>
-      <path d="M60 6 L70 30 L86 14 L84 38 L98 30 L88 52 L60 44 L32 52 L22 30 L36 38 L34 14 L50 30 Z" fill="${conf.hair}"/>
-      <ellipse cx="60" cy="56" rx="24" ry="22" fill="${conf.skin}"/>
-      <circle cx="51" cy="56" r="3" fill="#1c1c22"/><circle cx="69" cy="56" r="3" fill="#1c1c22"/>
-      <path d="M52 68 Q60 73 68 68" stroke="#1c1c22" stroke-width="2.5" fill="none" stroke-linecap="round"/>
-      ${vest}
-      <rect x="34" y="108" width="52" height="9" rx="3" fill="${conf.belt}"/>
-      <path d="M38 82 L12 58" stroke="${conf.skin}" stroke-width="11" stroke-linecap="round"/>
-      <path d="M82 82 L108 58" stroke="${conf.skin}" stroke-width="11" stroke-linecap="round"/>
-      <path d="M46 117 L38 150" stroke="${conf.bottom}" stroke-width="14" stroke-linecap="round"/>
-      <path d="M74 117 L84 150" stroke="${conf.bottom}" stroke-width="14" stroke-linecap="round"/>
-      <ellipse cx="34" cy="156" rx="11" ry="6" fill="#1c1c22"/><ellipse cx="88" cy="156" rx="11" ry="6" fill="#1c1c22"/>
+    // 原作风格比例手绘SVG（非官方素材）：悟天黑发道服 / 特兰克斯紫发 / 悟天克斯普通形态黑紫发+美达摩马甲白裤
+    const skin = '#f2c79b', line = '#14141a';
+    const hairPath = 'M60 2 L66 26 L82 8 L80 34 L96 22 L86 46 L74 40 L70 54 L50 54 L46 40 L34 46 L24 22 L40 34 L38 8 L54 26 Z';
+    let hair = '';
+    if (kind === 'goten') hair = `<path d="${hairPath}" fill="#17171e" stroke="${line}" stroke-width="2"/>`;
+    else if (kind === 'trunks') hair = `<path d="M34 52 Q30 14 60 10 Q90 14 86 52 L76 42 L70 56 L50 56 L44 42 Z" fill="#9a86d8" stroke="${line}" stroke-width="2"/><path d="M60 10 L64 30 L78 18 L74 40" fill="none" stroke="#7d68bd" stroke-width="2"/>`;
+    else hair = `<path d="${hairPath}" fill="#17171e" stroke="${line}" stroke-width="2"/><path d="M24 22 L40 34 L38 8 L50 30 L48 54 L34 46 Z" fill="#9a86d8"/><path d="M96 22 L80 34 L82 8 L70 30 L72 54 L86 46 Z" fill="#9a86d8"/>`;
+    const torso = kind === 'gotenks'
+      ? `<path d="M40 84 L60 98 L80 84 L84 116 L36 116 Z" fill="#17171e" stroke="${line}" stroke-width="2"/><path d="M40 84 L60 98 L80 84 L78 94 L60 106 L42 94 Z" fill="#f5c542"/><path d="M50 98 L60 108 L70 98 L68 116 L52 116 Z" fill="${skin}"/>`
+      : kind === 'goten'
+      ? `<path d="M38 82 L82 82 L86 118 L34 118 Z" fill="#f07d18" stroke="${line}" stroke-width="2"/><path d="M44 82 L60 104 L76 82 L68 82 L60 94 L52 82 Z" fill="#2456a8"/>`
+      : `<path d="M38 82 L82 82 L86 118 L34 118 Z" fill="#2e7d6b" stroke="${line}" stroke-width="2"/><path d="M44 82 L60 102 L76 82 L68 82 L60 92 L52 82 Z" fill="#f2c79b"/>`;
+    const belt = kind === 'gotenks' ? '#2e9e5b' : kind === 'goten' ? '#2456a8' : '#c0392b';
+    const pants = kind === 'gotenks' ? '#f4f4f4' : kind === 'goten' ? '#f07d18' : '#6b5636';
+    const flip = kind === 'trunks' ? ' transform="translate(120,0) scale(-1,1)"' : '';
+    return `<svg viewBox="0 0 120 230" aria-hidden="true"><g${flip}>
+      ${hair}
+      <path d="M42 48 L78 48 L74 76 Q60 86 46 76 Z" fill="${skin}" stroke="${line}" stroke-width="2"/>
+      <path d="M46 60 L55 58 M65 58 L74 60" stroke="${line}" stroke-width="2.4" stroke-linecap="round"/>
+      <circle cx="52" cy="64" r="2.6" fill="${line}"/><circle cx="68" cy="64" r="2.6" fill="${line}"/>
+      <path d="M54 74 Q60 77 66 74" stroke="${line}" stroke-width="2" fill="none" stroke-linecap="round"/>
+      ${torso}
+      <rect x="34" y="116" width="52" height="10" fill="${belt}" stroke="${line}" stroke-width="1.6"/>
+      <path d="M40 88 L10 64" stroke="${skin}" stroke-width="11" stroke-linecap="round"/><path d="M40 88 L24 76" stroke="${kind==='gotenks'?'#17171e':kind==='goten'?'#f07d18':'#2e7d6b'}" stroke-width="14" stroke-linecap="round"/>
+      <path d="M80 88 L110 64" stroke="${skin}" stroke-width="11" stroke-linecap="round"/><path d="M80 88 L96 76" stroke="${kind==='gotenks'?'#17171e':kind==='goten'?'#f07d18':'#2e7d6b'}" stroke-width="14" stroke-linecap="round"/>
+      <path d="M46 126 L40 196" stroke="${pants}" stroke-width="16" stroke-linecap="round"/>
+      <path d="M74 126 L82 196" stroke="${pants}" stroke-width="16" stroke-linecap="round"/>
+      <path d="M46 126 L40 196 M74 126 L82 196" stroke="${line}" stroke-width="1.6" fill="none" opacity=".35"/>
+      <path d="M28 204 L48 204 L46 214 L26 214 Z" fill="#2456a8" stroke="${line}" stroke-width="1.6"/>
+      <path d="M72 204 L94 204 L96 214 L74 214 Z" fill="#2456a8" stroke="${line}" stroke-width="1.6"/>
     </g></svg>`;
   }
 
