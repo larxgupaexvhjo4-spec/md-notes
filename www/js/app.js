@@ -9562,6 +9562,60 @@
     }
   }
 
+
+  // ===== v2.0.3 笔记合体龙珠融合动画（原创Q版SVG，背景不变） =====
+  function fusionCharSvg(kind) {
+    const conf = {
+      goten: { hair: '#1c1c22', top: '#f07d18', bottom: '#2456a8', belt: '#2456a8', skin: '#ffd9b3', flip: '' },
+      trunks: { hair: '#8b7cc8', top: '#2e7d6b', bottom: '#5a4a3a', belt: '#c0392b', skin: '#ffd9b3', flip: ' transform="translate(120,0) scale(-1,1)"' },
+      gotenks: { hair: '#ffd23e', top: '#1c1c22', bottom: '#f4f4f4', belt: '#2e9e5b', skin: '#ffd9b3', flip: '' }
+    }[kind];
+    const vest = kind === 'gotenks'
+      ? `<path d="M38 78 L60 92 L82 78 L86 108 L34 108 Z" fill="#1c1c22"/><path d="M38 78 L60 92 L82 78 L80 88 L60 100 L40 88 Z" fill="#f5c542"/>`
+      : `<path d="M36 76 L84 76 L88 110 L32 110 Z" fill="${conf.top}"/>`;
+    return `<svg viewBox="0 0 120 170" aria-hidden="true"><g${conf.flip}>
+      <path d="M60 6 L70 30 L86 14 L84 38 L98 30 L88 52 L60 44 L32 52 L22 30 L36 38 L34 14 L50 30 Z" fill="${conf.hair}"/>
+      <ellipse cx="60" cy="56" rx="24" ry="22" fill="${conf.skin}"/>
+      <circle cx="51" cy="56" r="3" fill="#1c1c22"/><circle cx="69" cy="56" r="3" fill="#1c1c22"/>
+      <path d="M52 68 Q60 73 68 68" stroke="#1c1c22" stroke-width="2.5" fill="none" stroke-linecap="round"/>
+      ${vest}
+      <rect x="34" y="108" width="52" height="9" rx="3" fill="${conf.belt}"/>
+      <path d="M38 82 L12 58" stroke="${conf.skin}" stroke-width="11" stroke-linecap="round"/>
+      <path d="M82 82 L108 58" stroke="${conf.skin}" stroke-width="11" stroke-linecap="round"/>
+      <path d="M46 117 L38 150" stroke="${conf.bottom}" stroke-width="14" stroke-linecap="round"/>
+      <path d="M74 117 L84 150" stroke="${conf.bottom}" stroke-width="14" stroke-linecap="round"/>
+      <ellipse cx="34" cy="156" rx="11" ry="6" fill="#1c1c22"/><ellipse cx="88" cy="156" rx="11" ry="6" fill="#1c1c22"/>
+    </g></svg>`;
+  }
+
+  let fusionPlaying = false;
+  function playFusionAnimation(onDone) {
+    if (fusionPlaying) return;
+    if (window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches) { onDone(); return; }
+    fusionPlaying = true;
+    let finished = false;
+    const overlay = document.createElement('div');
+    overlay.className = 'fusion-overlay';
+    overlay.setAttribute('aria-hidden', 'true');
+    overlay.innerHTML = `
+      <div class="fusion-char fusion-goten">${fusionCharSvg('goten')}</div>
+      <div class="fusion-char fusion-trunks">${fusionCharSvg('trunks')}</div>
+      <div class="fusion-flash"></div>
+      <div class="fusion-char fusion-gotenks"><div class="fusion-aura"></div>${fusionCharSvg('gotenks')}</div>
+      <div class="fusion-word">融合！</div>`;
+    document.body.appendChild(overlay);
+    const finish = () => {
+      if (finished) return;
+      finished = true;
+      clearTimeout(timer);
+      overlay.remove();
+      fusionPlaying = false;
+      onDone();
+    };
+    const timer = setTimeout(finish, 2500);
+    overlay.addEventListener('pointerdown', finish, { once: true });
+  }
+
   // ===== 笔记合体确认弹窗（编辑标题 + 上下微调顺序 + 可选移入回收站） =====
   function openMergeConfirmModal() {
     let orderIds = ui.selectedOrder.filter(id => !!B.getNoteById(id));
@@ -9666,8 +9720,10 @@
       renderHome();
       renderManager();
       if (merged) {
-        openEditor(merged.id);
-        showToast(`已合体 ${orderIds.length} 篇笔记${trashOriginals ? '（原稿已移入回收站）' : ''}`, 2400);
+        playFusionAnimation(() => {
+          openEditor(merged.id);
+          showToast(`已合体 ${orderIds.length} 篇笔记${trashOriginals ? '（原稿已移入回收站）' : ''}`, 2400);
+        });
       }
     };
 
