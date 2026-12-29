@@ -4070,8 +4070,8 @@ button.md-quad-pill { font-family: inherit; cursor: pointer; }
 .chart-viewer-flash-a { color: var(--text-muted); word-break: break-word; }
 
 /* ===== v2.0.6 合体融合动画：Alpha WebM 透明浮层，真实笔记界面可见 ===== */
-.fusion-overlay { position: fixed; inset: 0; z-index: 400; background: transparent; overflow: hidden; touch-action: none; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; display: flex; align-items: flex-end; justify-content: center; opacity: 0; transition: opacity .25s ease; }
+.fusion-overlay { position: fixed; inset: 0; z-index: 400; background: transparent; overflow: hidden; touch-action: none; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; display: flex; align-items: center; justify-content: center; opacity: 0; transition: opacity .25s ease; }
 .fusion-overlay.fusion-show { opacity: 1; }
 .fusion-overlay.fusion-fade-out { opacity: 0; }
-.fusion-video { width: min(100vw, 720px); max-height: 82vh; aspect-ratio: 16 / 9; object-fit: contain; pointer-events: none; background: transparent; margin-bottom: 6vh; }
+.fusion-video { width: min(150vw, 1100px); max-width: none; max-height: 92vh; aspect-ratio: 16 / 9; object-fit: contain; pointer-events: none; background: transparent; }
 @media (prefers-reduced-motion: reduce) { .fusion-overlay { display: none; } }

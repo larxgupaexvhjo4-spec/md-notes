@@ -221,8 +221,6 @@
   // ===== 初始化静态图标 =====
   function mountStaticIcons() {
     $('btnOpenSearch').innerHTML = renderUiIcon('search', 18);
-    $('btnHomeEdit').innerHTML = renderUiIcon('edit', 18);
-    $('btnHomeBatchShare').innerHTML = renderUiIcon('share', 18);
     $('btnHomeMore').innerHTML = renderUiIcon('more', 18);
     $('btnOpenManager').innerHTML = renderUiIcon('drawer', 20);
     $('btnNewNote').innerHTML = renderUiIcon('plus', 28);
@@ -900,7 +898,7 @@
     show('btnBatchMove', true);
     show('btnBatchPrivate', !isFolder && n === 1);
     show('btnBatchPin', !isFolder && n === 1);
-    show('btnBatchMerge', !isFolder && n > 1);
+    show('btnBatchMerge', n > 1);
     show('btnBatchRename', isFolder && n === 1);
     show('btnBatchDelete', true);
     if (!isFolder && n === 1) {
@@ -8338,8 +8336,6 @@
   // ===== 事件绑定 =====
   function bindEvents() {
     $('btnOpenSearch').onclick = openSearch;
-    $('btnHomeEdit').onclick = () => enterBatchMode('edit');
-    $('btnHomeBatchShare').onclick = () => enterBatchMode('share');
     $('btnCloseSearch').onclick = () => $('viewSearch').classList.add('hidden');
     $('searchInput').addEventListener('input', renderSearch);
     $('btnSearchScopeAll').onclick = () => {
@@ -8559,6 +8555,11 @@
     $('btnBatchShare').onclick = doBatchShare;
     $('btnDoBatchShare').onclick = doBatchShare;
     $('btnBatchMerge').onclick = () => {
+      if (ui.batchKind === 'folder') {
+        if (ui.selectedFolders.size < 2) return showToast('请至少选择 2 个文件夹进行合并');
+        openFolderMergeModal();
+        return;
+      }
       if (ui.selectedOrder.length < 2) return showToast('请至少选择 2 篇笔记进行合并');
       openMergeConfirmModal();
     };
@@ -9578,9 +9579,13 @@
     }).catch(() => {});
     if (window.requestIdleCallback) requestIdleCallback(load, { timeout: 4000 }); else setTimeout(load, 1500);
   })();
-  function playFusionAnimation(onDone) {
-    if (fusionPlaying) { onDone(); return; }
-    if (window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches) { onDone(); return; }
+  // onFlash：闪光时刻回调（合体结果在闪光后出现，悟天克斯在其上方停留）；onDone：动画结束/跳过回调
+  function playFusionAnimation(onFlash, onDone) {
+    if (typeof onDone !== 'function') { onDone = onFlash; onFlash = null; }
+    let flashed = false;
+    const doFlash = () => { if (!flashed) { flashed = true; if (onFlash) onFlash(); } };
+    if (fusionPlaying) { doFlash(); onDone(); return; }
+    if (window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches) { doFlash(); onDone(); return; }
     fusionPlaying = true;
     let finished = false;
     const overlay = document.createElement('div');
@@ -9597,6 +9602,7 @@
       try { video.pause(); video.removeAttribute('src'); video.load(); } catch (_) {}
       overlay.remove();
       fusionPlaying = false;
+      doFlash();
       onDone();
     };
     const fadeOutAndFinish = () => {
@@ -9606,6 +9612,7 @@
     };
     skipFusionAnimation = finish;
     const timer = setTimeout(fadeOutAndFinish, 8200);
+    video.addEventListener('timeupdate', () => { if (video.currentTime >= 5.3) doFlash(); });
     video.addEventListener('ended', fadeOutAndFinish);
     video.addEventListener('error', finish);
     overlay.addEventListener('pointerdown', finish, { once: true });
@@ -9631,7 +9638,7 @@
 
     let titleEdited = false;
     let currentTitle = getNoteTitle(orderIds[0]);
-    let trashOriginals = false;
+    let trashOriginals = true;
 
     showModal(
       `<div class="sheet">
@@ -9652,7 +9659,7 @@
         </div>
         <div class="share-merge-row">
           <span>合体后将原笔记移入最近删除</span>
-          <button class="toggle" id="toggleMergeTrash" role="switch" aria-checked="false" aria-label="合体后移入最近删除"></button>
+          <button class="toggle on" id="toggleMergeTrash" role="switch" aria-checked="true" aria-label="合体后移入最近删除"></button>
         </div>
         <button class="batch-share-primary" id="btnConfirmMerge">${renderUiIcon('merge', 18)}<span>确认合体并打开</span></button>
       </div>`
@@ -9720,14 +9727,62 @@
       renderHome();
       renderManager();
       if (merged) {
-        playFusionAnimation(() => {
-          openEditor(merged.id);
-          showToast(`已合体 ${orderIds.length} 篇笔记${trashOriginals ? '（原稿已移入回收站）' : ''}`, 2400);
-        });
+        playFusionAnimation(
+          () => { openEditor(merged.id); },
+          () => { showToast(`已合体 ${orderIds.length} 篇笔记${trashOriginals ? '（原稿已移入回收站）' : ''}`, 2400); }
+        );
       }
     };
 
     renderOrderList();
+  }
+
+  // ===== 文件夹合并（多选≥2：并入第一个文件夹，可重命名，播融合动画） =====
+  function openFolderMergeModal() {
+    const paths = [...ui.selectedFolders]
+      .filter(fp => ![...ui.selectedFolders].some(o => o !== fp && fp.startsWith(o + '/')));
+    if (paths.length < 2) { showToast('请至少选择 2 个文件夹进行合并'); return; }
+    const firstName = B.getBaseName(paths[0]);
+    showModal(
+      `<div class="sheet">
+        <div class="sheet-handle"></div>
+        <div class="sheet-header">
+          <h3 class="sheet-title">合并 ${paths.length} 个文件夹</h3>
+          <button class="pill-action-btn" id="fmCancel">取消</button>
+        </div>
+        <div>
+          <div class="picker-section-title">合并后的文件夹名字（默认第一个文件夹名字）</div>
+          <div class="nb-name-box">
+            <input type="text" class="nb-name-input" id="folderMergeNameInput" value="${escapeHtml(firstName)}" placeholder="输入合并后的文件夹名字" maxlength="60" autocomplete="off">
+          </div>
+        </div>
+        <div class="picker-section-title">所选文件夹里的笔记和子文件夹都会并入，同名自动改名不丢失</div>
+        <button class="batch-share-primary" id="btnConfirmFolderMerge">${renderUiIcon('merge', 18)}<span>确认合并</span></button>
+      </div>`
+    );
+    $('fmCancel').onclick = closeModal;
+    $('btnConfirmFolderMerge').onclick = () => {
+      const nameVal = $('folderMergeNameInput').value.trim() || firstName;
+      const meta = B.getFolderMeta(paths[0]) || {};
+      let target = B.updateFolder(paths[0], nameVal, meta.color, meta.icon);
+      for (const src of paths.slice(1)) {
+        if (src === target || target.startsWith(src + '/')) continue;
+        // 先移子文件夹（同名自动唯一化），再移直属笔记，最后删空文件夹（笔记已移走，不进回收站）
+        B.getDirectSubfolders(src).forEach(sub => { B.moveFolder(sub.path, target); });
+        B.getNotesForView({ type: 'all' })
+          .filter(n => n.folderPath === src)
+          .forEach(n => B.moveNoteToFolder(n.id, target));
+        B.deleteFolder(src);
+      }
+      closeModal();
+      exitBatchMode();
+      renderHome();
+      renderManager();
+      playFusionAnimation(
+        () => { ui.viewScope = { type: 'folder', path: target }; renderHome(); },
+        () => { showToast(`已合并 ${paths.length} 个文件夹`, 2400); }
+      );
+    };
   }
 
   // ===== 笔记拆分工作台（点行自由插刀 + 一键预切，拆成任意篇） =====
