@@ -9638,14 +9638,16 @@
       setTimeout(finish, 260);
     };
     skipFusionAnimation = finish;
-    const timer = setTimeout(fadeOutAndFinish, 8200);
-    video.addEventListener('timeupdate', () => { if (video.currentTime >= 5.3) doFlash(); });
+    const timer = setTimeout(fadeOutAndFinish, 5800); // 1.45倍速后总时长约5.2s+余量
+    video.addEventListener('timeupdate', () => { if (video.currentTime >= 5.3) doFlash(); // 媒体时间，变速后实际约3.7s });
     video.addEventListener('ended', fadeOutAndFinish);
     video.addEventListener('error', finish);
     overlay.addEventListener('pointerdown', finish, { once: true });
     requestAnimationFrame(() => overlay.classList.add('fusion-show'));
     if (!fusionBlobUrl) { finish(); return; }
     video.src = fusionBlobUrl;
+    video.playbackRate = 1.45;
+    if ('preservesPitch' in video) video.preservesPitch = true;
     const p = video.play();
     if (p && p.catch) p.catch(() => finish());
   }
