@@ -9415,6 +9415,7 @@
   }
 
   function goBackStep() {
+    if (fusionPlaying && skipFusionAnimation) { skipFusionAnimation(); return true; }
     if (isChartViewerOpen()) {
       closeChartViewer();
       return true;
@@ -9563,143 +9564,56 @@
   }
 
 
-  // ===== v2.0.3 笔记合体龙珠融合动画（原创Q版SVG，背景不变） =====
-  function fusionCharSvg(kind) {
-    // 原作风格比例手绘SVG（非官方素材）：悟天黑发道服 / 特兰克斯紫发 / 悟天克斯普通形态黑紫发+美达摩马甲白裤
-    const skin = '#f2c79b', line = '#14141a';
-    const hairPath = 'M60 2 L66 26 L82 8 L80 34 L96 22 L86 46 L74 40 L70 54 L50 54 L46 40 L34 46 L24 22 L40 34 L38 8 L54 26 Z';
-    let hair = '';
-    if (kind === 'goten') hair = `<path d="${hairPath}" fill="#17171e" stroke="${line}" stroke-width="2"/>`;
-    else if (kind === 'trunks') hair = `<path d="M34 52 Q30 14 60 10 Q90 14 86 52 L76 42 L70 56 L50 56 L44 42 Z" fill="#9a86d8" stroke="${line}" stroke-width="2"/><path d="M60 10 L64 30 L78 18 L74 40" fill="none" stroke="#7d68bd" stroke-width="2"/>`;
-    else hair = `<path d="${hairPath}" fill="#17171e" stroke="${line}" stroke-width="2"/><path d="M24 22 L40 34 L38 8 L50 30 L48 54 L34 46 Z" fill="#9a86d8"/><path d="M96 22 L80 34 L82 8 L70 30 L72 54 L86 46 Z" fill="#9a86d8"/>`;
-    const torso = kind === 'gotenks'
-      ? `<path d="M40 84 L60 98 L80 84 L84 116 L36 116 Z" fill="#17171e" stroke="${line}" stroke-width="2"/><path d="M40 84 L60 98 L80 84 L78 94 L60 106 L42 94 Z" fill="#f5c542"/><path d="M50 98 L60 108 L70 98 L68 116 L52 116 Z" fill="${skin}"/>`
-      : kind === 'goten'
-      ? `<path d="M38 82 L82 82 L86 118 L34 118 Z" fill="#f07d18" stroke="${line}" stroke-width="2"/><path d="M44 82 L60 104 L76 82 L68 82 L60 94 L52 82 Z" fill="#2456a8"/>`
-      : `<path d="M38 82 L82 82 L86 118 L34 118 Z" fill="#2e7d6b" stroke="${line}" stroke-width="2"/><path d="M44 82 L60 102 L76 82 L68 82 L60 92 L52 82 Z" fill="#f2c79b"/>`;
-    const belt = kind === 'gotenks' ? '#2e9e5b' : kind === 'goten' ? '#2456a8' : '#c0392b';
-    const pants = kind === 'gotenks' ? '#f4f4f4' : kind === 'goten' ? '#f07d18' : '#6b5636';
-    const flip = kind === 'trunks' ? ' transform="translate(120,0) scale(-1,1)"' : '';
-    return `<svg viewBox="0 0 120 230" aria-hidden="true"><g${flip}>
-      ${hair}
-      <path d="M42 48 L78 48 L74 76 Q60 86 46 76 Z" fill="${skin}" stroke="${line}" stroke-width="2"/>
-      <path d="M46 60 L55 58 M65 58 L74 60" stroke="${line}" stroke-width="2.4" stroke-linecap="round"/>
-      <circle cx="52" cy="64" r="2.6" fill="${line}"/><circle cx="68" cy="64" r="2.6" fill="${line}"/>
-      <path d="M54 74 Q60 77 66 74" stroke="${line}" stroke-width="2" fill="none" stroke-linecap="round"/>
-      ${torso}
-      <rect x="34" y="116" width="52" height="10" fill="${belt}" stroke="${line}" stroke-width="1.6"/>
-      <path d="M40 88 L10 64" stroke="${skin}" stroke-width="11" stroke-linecap="round"/><path d="M40 88 L24 76" stroke="${kind==='gotenks'?'#17171e':kind==='goten'?'#f07d18':'#2e7d6b'}" stroke-width="14" stroke-linecap="round"/>
-      <path d="M80 88 L110 64" stroke="${skin}" stroke-width="11" stroke-linecap="round"/><path d="M80 88 L96 76" stroke="${kind==='gotenks'?'#17171e':kind==='goten'?'#f07d18':'#2e7d6b'}" stroke-width="14" stroke-linecap="round"/>
-      <path d="M46 126 L40 196" stroke="${pants}" stroke-width="16" stroke-linecap="round"/>
-      <path d="M74 126 L82 196" stroke="${pants}" stroke-width="16" stroke-linecap="round"/>
-      <path d="M46 126 L40 196 M74 126 L82 196" stroke="${line}" stroke-width="1.6" fill="none" opacity=".35"/>
-      <path d="M28 204 L48 204 L46 214 L26 214 Z" fill="#2456a8" stroke="${line}" stroke-width="1.6"/>
-      <path d="M72 204 L94 204 L96 214 L74 214 Z" fill="#2456a8" stroke="${line}" stroke-width="1.6"/>
-    </g></svg>`;
-  }
-
-
-  // v2.0.5 融合音效（WebAudio现场合成）+ 中文TTS喊「融——合！」
-  function playFusionSounds() {
-    let ctx = null, master = null, timers = [], stopped = false;
-    const later = (ms, fn) => timers.push(setTimeout(() => { if (!stopped) { try { fn(); } catch (_) {} } }, ms));
-    try {
-      const AC = window.AudioContext || window.webkitAudioContext;
-      if (AC) {
-        ctx = new AC();
-        if (ctx.state === 'suspended') ctx.resume().catch(() => {});
-        master = ctx.createGain(); master.gain.value = 0.32; master.connect(ctx.destination);
-      }
-    } catch (_) { ctx = null; }
-    const tone = (freq, dur, type = 'sine', vol = 0.5, slideTo = null, delay = 0) => {
-      if (!ctx) return;
-      const t0 = ctx.currentTime + delay;
-      const o = ctx.createOscillator(), g = ctx.createGain();
-      o.type = type; o.frequency.setValueAtTime(freq, t0);
-      if (slideTo) o.frequency.exponentialRampToValueAtTime(Math.max(30, slideTo), t0 + dur);
-      g.gain.setValueAtTime(0, t0);
-      g.gain.linearRampToValueAtTime(vol, t0 + 0.015);
-      g.gain.exponentialRampToValueAtTime(0.001, t0 + dur);
-      o.connect(g); g.connect(master); o.start(t0); o.stop(t0 + dur + 0.05);
-    };
-    const noise = (dur, vol = 0.4, freq = 800, delay = 0, q = 0.8) => {
-      if (!ctx) return;
-      const t0 = ctx.currentTime + delay;
-      const len = Math.max(1, Math.floor(ctx.sampleRate * dur));
-      const buf = ctx.createBuffer(1, len, ctx.sampleRate);
-      const d = buf.getChannelData(0);
-      for (let i = 0; i < len; i++) d[i] = Math.random() * 2 - 1;
-      const src = ctx.createBufferSource(); src.buffer = buf;
-      const f = ctx.createBiquadFilter(); f.type = 'bandpass'; f.frequency.value = freq; f.Q.value = q;
-      const g = ctx.createGain();
-      g.gain.setValueAtTime(0, t0);
-      g.gain.linearRampToValueAtTime(vol, t0 + dur * 0.3);
-      g.gain.exponentialRampToValueAtTime(0.001, t0 + dur);
-      src.connect(f); f.connect(g); g.connect(master); src.start(t0);
-    };
-    // 跑入风声+脚步
-    noise(0.55, 0.25, 500, 0, 0.6);
-    [0, 130, 260, 390].forEach(ms => later(ms, () => tone(90, 0.09, 'sine', 0.55, 45)));
-    // 舞步节拍
-    [550, 720, 890, 1060].forEach((ms, i) => later(ms, () => { tone(i % 2 ? 220 : 175, 0.12, 'triangle', 0.5); noise(0.06, 0.18, 1800); }));
-    // 手指相碰叮
-    later(1250, () => { tone(1568, 0.55, 'sine', 0.6); tone(2093, 0.45, 'sine', 0.35); });
-    // 闪光爆发
-    later(1300, () => { noise(0.7, 0.65, 1200, 0, 0.5); tone(160, 0.7, 'sawtooth', 0.28, 880); });
-    // 悟天克斯登场气浪
-    later(1450, () => { noise(0.9, 0.4, 650, 0, 0.7); tone(392, 0.5, 'triangle', 0.4); tone(523, 0.5, 'triangle', 0.4, null, 0.14); tone(784, 0.65, 'triangle', 0.45, null, 0.28); });
-    // 消失
-    later(2280, () => { noise(0.25, 0.25, 2000); tone(880, 0.25, 'sine', 0.3, 220); });
-    // 中文TTS：融——（拉长）合！
-    try {
-      if (window.speechSynthesis) {
-        const speak = (text, rate, pitch) => {
-          const u = new SpeechSynthesisUtterance(text);
-          u.lang = 'zh-CN'; u.rate = rate; u.pitch = pitch; u.volume = 0.9;
-          const v = (speechSynthesis.getVoices() || []).find(x => /^zh/i.test(x.lang));
-          if (v) u.voice = v;
-          speechSynthesis.speak(u);
-        };
-        later(760, () => speak('融——', 0.55, 1.35));
-        later(1230, () => speak('合！', 0.85, 1.45));
-      }
-    } catch (_) {}
-    return () => {
-      stopped = true;
-      timers.forEach(clearTimeout);
-      try { if (window.speechSynthesis) speechSynthesis.cancel(); } catch (_) {}
-      try { if (master) master.gain.value = 0; if (ctx) ctx.close(); } catch (_) {}
-    };
-  }
-
+  // ===== v2.0.6 笔记合体融合动画：用户绿幕视频离线转 Alpha WebM，透明叠加在真实笔记界面上 =====
   let fusionPlaying = false;
+  let skipFusionAnimation = null;
+  let fusionBlobUrl = null;
+  // 空闲时预解码合体动画，保证点击合并的手势内可同步 play()
+  (function preloadFusion() {
+    const load = () => fetch('media/fusion.webm.b64').then(r => r.ok ? r.text() : Promise.reject()).then(b64 => {
+      const bin = atob(b64.replace(/\s/g, ''));
+      const bytes = new Uint8Array(bin.length);
+      for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+      fusionBlobUrl = URL.createObjectURL(new Blob([bytes], { type: 'video/webm' }));
+    }).catch(() => {});
+    if (window.requestIdleCallback) requestIdleCallback(load, { timeout: 4000 }); else setTimeout(load, 1500);
+  })();
   function playFusionAnimation(onDone) {
-    if (fusionPlaying) return;
+    if (fusionPlaying) { onDone(); return; }
     if (window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches) { onDone(); return; }
     fusionPlaying = true;
     let finished = false;
-    const stopSounds = playFusionSounds();
     const overlay = document.createElement('div');
     overlay.className = 'fusion-overlay';
     overlay.setAttribute('aria-hidden', 'true');
-    overlay.innerHTML = `
-      <div class="fusion-char fusion-goten">${fusionCharSvg('goten')}</div>
-      <div class="fusion-char fusion-trunks">${fusionCharSvg('trunks')}</div>
-      <div class="fusion-flash"></div>
-      <div class="fusion-char fusion-gotenks"><div class="fusion-aura"></div>${fusionCharSvg('gotenks')}</div>
-      <div class="fusion-word">融——合！</div>`;
+    overlay.innerHTML = '<video class="fusion-video" playsinline preload="auto"></video>';
     document.body.appendChild(overlay);
+    const video = overlay.querySelector('.fusion-video');
     const finish = () => {
       if (finished) return;
       finished = true;
       clearTimeout(timer);
-      try { stopSounds(); } catch (_) {}
+      skipFusionAnimation = null;
+      try { video.pause(); video.removeAttribute('src'); video.load(); } catch (_) {}
       overlay.remove();
       fusionPlaying = false;
       onDone();
     };
-    const timer = setTimeout(finish, 2500);
+    const fadeOutAndFinish = () => {
+      if (finished) return;
+      overlay.classList.add('fusion-fade-out');
+      setTimeout(finish, 260);
+    };
+    skipFusionAnimation = finish;
+    const timer = setTimeout(fadeOutAndFinish, 8200);
+    video.addEventListener('ended', fadeOutAndFinish);
+    video.addEventListener('error', finish);
     overlay.addEventListener('pointerdown', finish, { once: true });
+    requestAnimationFrame(() => overlay.classList.add('fusion-show'));
+    if (!fusionBlobUrl) { finish(); return; }
+    video.src = fusionBlobUrl;
+    const p = video.play();
+    if (p && p.catch) p.catch(() => finish());
   }
 
   // ===== 笔记合体确认弹窗（编辑标题 + 上下微调顺序 + 可选移入回收站） =====

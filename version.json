@@ -1,19 +1,18 @@
 {
-  "version": "2.0.5",
-  "versionCode": 25,
+  "version": "2.0.6",
+  "versionCode": 26,
   "publishedAt": "2026-12-29T00:00:00.000Z",
   "forceUpdate": false,
   "notes": [
-    "长按笔记/文件夹进入多选，底部功能排随选择数量变化",
-    "长按图表/表格/闪卡/分割线选中该块，可分享、上移、下移、删除",
-    "主页上方小文件夹，下方只显示未归档笔记，按修改时间排序"
+    "笔记合体动画换成动画片原片：悟天与特兰克斯融合舞步，悟天克斯登场后自动打开合体笔记",
+    "全程音效与中文喊「融——合！」，点屏幕可跳过"
   ],
-  "apkUrl": "https://github.com/larxgupaexvhjo4-spec/md-notes/releases/download/v2.0.5/MdNotes-v2.0.5.apk",
+  "apkUrl": "https://github.com/larxgupaexvhjo4-spec/md-notes/releases/download/v2.0.6/MdNotes-v2.0.6.apk",
   "apkUrls": [
-    "https://hk.gh-proxy.org/https://github.com/larxgupaexvhjo4-spec/md-notes/releases/download/v2.0.5/MdNotes-v2.0.5.apk",
-    "https://gh-proxy.org/https://github.com/larxgupaexvhjo4-spec/md-notes/releases/download/v2.0.5/MdNotes-v2.0.5.apk",
-    "https://gh-proxy.com/https://github.com/larxgupaexvhjo4-spec/md-notes/releases/download/v2.0.5/MdNotes-v2.0.5.apk",
-    "https://ghproxy.net/https://github.com/larxgupaexvhjo4-spec/md-notes/releases/download/v2.0.5/MdNotes-v2.0.5.apk",
-    "https://github.com/larxgupaexvhjo4-spec/md-notes/releases/download/v2.0.5/MdNotes-v2.0.5.apk"
+    "https://hk.gh-proxy.org/https://github.com/larxgupaexvhjo4-spec/md-notes/releases/download/v2.0.6/MdNotes-v2.0.6.apk",
+    "https://gh-proxy.org/https://github.com/larxgupaexvhjo4-spec/md-notes/releases/download/v2.0.6/MdNotes-v2.0.6.apk",
+    "https://gh-proxy.com/https://github.com/larxgupaexvhjo4-spec/md-notes/releases/download/v2.0.6/MdNotes-v2.0.6.apk",
+    "https://ghproxy.net/https://github.com/larxgupaexvhjo4-spec/md-notes/releases/download/v2.0.6/MdNotes-v2.0.6.apk",
+    "https://github.com/larxgupaexvhjo4-spec/md-notes/releases/download/v2.0.6/MdNotes-v2.0.6.apk"
   ]
 }
